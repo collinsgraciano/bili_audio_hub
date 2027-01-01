@@ -17,7 +17,6 @@
 | `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（Secrets、参数、更新重启、多会话并行、排查） |
 | `docs/BILI_RISK_TROUBLESHOOTING.md` | B 站风控（`BILI_RISK` / HTTP 412 / `-352`）排查手册 |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
-| `scripts/db_backup.sh` | `bili_hub` 备份脚本（在共享 PG 主机 `202.93.4.34` 上执行，`pg_dump -Fc` 到 `/root/backups/bili_hub/`，默认保留 14 份） |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
 
@@ -29,9 +28,9 @@
 
 | 变量 | 说明 |
 | --- | --- |
-| `HUB_PG_ADMIN_DSN` | 管理员连接串（共享 PG `202.93.4.34:5432` 的 `audiobook_app`），仅用于建库 / 测试库 `bili_hub_test` |
-| `HUB_DB_NAME` / `HUB_DB_USER` / `HUB_DB_PASSWORD` | 仅本地 `docker-compose.yml` 开发栈使用（生产与日常开发实测均直连共享 PG `bili_hub`） |
-| `HUB_DSN` | Hub / 脚本实际使用的连接串（指向与当前项目同一 PG 实例 `202.93.4.34:5432` 上的独立库 `bili_hub`，角色 `hub_app`） |
+| `HUB_PG_ADMIN_DSN` | 管理员连接串，仅用于建库（`bili_hub` / `bili_hub_test`） |
+| `HUB_DB_NAME` / `HUB_DB_USER` / `HUB_DB_PASSWORD` | 库名与业务角色（建库时设为 owner） |
+| `HUB_DSN` | Hub / Worker / 脚本实际使用的连接串（指向 `bili_hub`） |
 | `HUB_ADMIN_KEY` | 管理 API 的 `X-Admin-Key` |
 | `HUB_WORKER_BOOTSTRAP_KEY` | Worker 注册引导密钥 |
 | `HUB_HOST` / `HUB_PORT` | Hub 监听地址（默认 `127.0.0.1:8000`） |
@@ -100,20 +99,19 @@ curl -s -X POST localhost:8000/api/hub/watchdog/run -H "X-Admin-Key: $K"
 # 服务器首次部署
 git clone https://github.com/collinsgraciano/bili_audio_hub.git /root/bili_audio_hub
 cd /root/bili_audio_hub
-cp config/.env.example config/.env.local && chmod 600 config/.env.local   # 填 HUB_DSN / 管理密钥 / 引导密钥 / TG/HF
-bash scripts/deploy/git-server-deploy.sh     # 若 config/.env.local 不存在会生成随机密钥；HUB_DSN 缺失会报错退出
+cp config/.env.example config/.env.local && chmod 600 config/.env.local   # 填 DB 口令/管理密钥/引导密钥/TG/HF
+bash scripts/deploy/git-server-deploy.sh     # 若 config/.env.local 不存在会自动生成随机密钥并打印
 
 # 日常更新（本地 git push 后）
 cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
 ```
 
-- 编排文件 `docker-compose.prod.yml`：**仅 `hub`**（`docker/Dockerfile.hub`，映射 `0.0.0.0:8000`，健康检查打 `/health`）。
-- 数据库（2027-01-01 起）：**与当前项目 `yt_aduio_book_one_to_all_v2` 共用同一 PostgreSQL 实例**（`202.93.4.34:5432`，容器 `audiobook_postgres`）中的独立库 `bili_hub`（角色 `hub_app`，与 `audiobook` 库物理隔离在不同 database，表名不冲突）。Hub 容器需能出网访问 `202.93.4.34:5432`（启动即连库）。原 VPS 本地容器 `bili_hub_pg` 由 `down --remove-orphans` 移除，命名卷保留作回滚（确认稳定后可 `docker volume rm`）。
+- 编排文件 `docker-compose.prod.yml`：`postgres`（16-alpine，**不对公网暴露端口**，仅 compose 网络内 `postgres:5432`）+ `hub`（`docker/Dockerfile.hub`，映射 `0.0.0.0:8000`，健康检查打 `/health`）。
 - 配置挂载：宿主 `./config` → 容器 `/config`，`HUB_ENV_FILE=/config/.env.local`；管理台配置中心写回的就是宿主 `config/.env.local`（原子替换在挂载目录内完成，重建容器不丢）。
 - 智能构建：`requirements.txt`、`docker/Dockerfile.hub`+`docker-compose.prod.yml`、`hub/`+`hub_worker/`+`migrations/`+`scripts/` 任一 hash 变化才 `build`，否则仅 `down/up` 重启（`.cache_*`）。
-- 小内存机器（1C/1G）：Hub 镜像 `MALLOC_ARENA_MAX=2`，实测 `bili_hub_api` ≈ 39MB（本机不再跑 postgres）。
+- 小内存机器（1C/1G）参数：postgres `shared_buffers=32MB / max_connections=40 / work_mem=2MB`；Hub 镜像 `MALLOC_ARENA_MAX=2`。实测占用：`bili_hub_api` ≈ 39MB、`bili_hub_pg` ≈ 41MB。
 - 日志：`docker logs --tail 100 bili_hub_api`（json-file 10m×3 轮转）。
-- 数据库：在共享 PG 主机（`202.93.4.34`）上 `docker exec -it audiobook_postgres psql -U hub_app -d bili_hub`（容器内本地 socket 免密；从外部连用 `psql "$HUB_DSN"`）。备份见 §9 / `scripts/db_backup.sh`。
+- 数据库：`docker exec -it bili_hub_pg psql -U hub_app -d bili_hub`；备份 `docker exec bili_hub_pg pg_dump -U hub_app -d bili_hub -Fc > /root/bili_hub_$(date +%Y%m%d).dump`。
 
 ### 3.3 Colab Worker（阶段二，见 `docs/COLAB_GUIDE.md`）
 
@@ -202,11 +200,10 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 
 ## 9. 备份 / 清理 / 回滚
 
-- **数据库备份**：`bili_hub` 与当前项目 `audiobook` 库同实例（`202.93.4.34` 的 `audiobook_postgres`）。在共享 PG 主机上执行 `bash scripts/db_backup.sh`（输出 `/root/backups/bili_hub/bili_hub_<时间戳>.dump`，默认保留 14 份）；或任意能连库的机器 `pg_dump "$HUB_DSN" -Fc -f var/backup_$(date +%Y%m%d_%H%M).dump`（仅元数据与指针，不含音频）。当前项目侧用 `scripts/db_backup/db_backup.sh` 备份 `audiobook`。
-- **恢复**（共享 PG 主机上）：`docker exec -i -e PGPASSWORD=<hub_app口令> audiobook_postgres pg_restore -h 127.0.0.1 -U hub_app -d bili_hub --clean --if-exists --no-owner < bili_hub_xxx.dump`；或 `pg_restore -d "$HUB_DSN" --clean --if-exists xxx.dump`。
+- **数据库备份**：`pg_dump "$HUB_DSN" -Fc -f var/backup_$(date +%Y%m%d_%H%M).dump`（仅元数据与指针，不含音频）。
+- **恢复**：`pg_restore -d "$HUB_DSN" --clean --if-exists var/backup_xxx.dump`。
 - **临时文件清理**：Worker 成功后会删 `var/worker_tmp/job_<id>/`；异常中断残留可手工清 `var/worker_tmp/*`（仅在无 Worker 运行时）。
 - **回滚**：阶段一不影响当前项目；若要回滚只需停 Hub/Worker 并 `DROP DATABASE bili_hub`（阶段三同步前无外部影响）。HF 上已上传的 `audio/bili_*` 对象独立于数据库，可按前缀清理。
-- **库迁移记录（2027-01-01）**：生产库由 `117.55.234.219` 本地容器 `bili_hub_pg` 迁至共享实例 `202.93.4.34:5432` 的 `bili_hub`（迁移前两端备份在 `var/backup/`：`bili_hub_prod_117.55.234.219_20270101.dump`、`bili_hub_shared_202.93.4.34_20270101.dump`、`hub_vps_env_local_20270101.bak`）；`hub_app` 口令已轮换。VPS 旧本地卷保留作回滚，回滚时把 `config/.env.local` 的 `HUB_DSN` 指回 `postgres:5432` 并恢复旧 compose 即可。
 - **重新初始化**：删库重建后启动 Hub 自动跑 `migrations/*.sql`；`schema_migrations` 会记录 `001_init`、`002_tg_bot_id_bigint`。
 
 ## 10. 阶段一交付对照（PLAN §14）
