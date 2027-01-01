@@ -10,7 +10,28 @@
 | `docs/RUNBOOK.md` | 部署、启动、故障处理、Token 轮换、续跑演练、备份回滚 |
 | `hub/`、`hub_worker/`、`migrations/` | 阶段一实现（Hub 服务 + Worker + 迁移 SQL） |
 | `hub/web/admin.html` | 管理台单文件前端（暗色 UI，无外部依赖）：总览 / 频道 / 视频书籍 / 任务队列 / Worker / 配置中心 / 审计日志 |
-| `tests/`、`scripts/accept_phase1.py` | 64 个 pytest 用例 + F1~F5/F8 验收脚本 |
+| `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（postgres + hub）、服务器配置模板 |
+| `scripts/deploy/git-server-deploy.sh` | 服务器端一键部署（`git pull` → 检查/生成 `config/.env.local` → 智能构建 → 重启 → 健康检查） |
+| `tests/`、`scripts/accept_phase1.py` | 66 个 pytest 用例 + F1~F5/F8 验收脚本 |
+
+## 生产部署（VPS Docker）
+
+线上实例：**`http://117.55.234.219:8000/admin`**（GitHub 仓库 `collinsgraciano/bili_audio_hub`，公开；服务器 `/root/bili_audio_hub`）。
+
+```bash
+# 服务器上（首次）
+git clone https://github.com/collinsgraciano/bili_audio_hub.git /root/bili_audio_hub
+cd /root/bili_audio_hub
+cp config/.env.example config/.env.local   # 填 HUB_DB_PASSWORD/HUB_DSN/HUB_ADMIN_KEY/HUB_WORKER_BOOTSTRAP_KEY 及 TG/HF
+bash scripts/deploy/git-server-deploy.sh   # 首次未建 config/.env.local 时会自动生成随机密钥
+
+# 日常更新：本地 git push 后，在服务器上
+cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
+```
+
+- 编排：`postgres`（16-alpine，仅 compose 网络内可达，不暴露公网端口）+ `hub`（8000 端口）。
+- 配置：宿主 `./config/.env.local` 挂到容器 `/config/.env.local`（`HUB_ENV_FILE`），管理台配置中心写回的就是这个文件，重建容器不丢。
+- 数据库迁移在 Hub 启动时自动执行；`hub` 容器健康检查打 `/health`。
 
 ## 管理台（网页）
 
@@ -38,4 +59,4 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 状态
 
-- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8）；管理台网页（查看 + 配置修改）已上线；待进入阶段二（Colab 脚本生成与测试）。
+- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`；待进入阶段二（Colab 脚本生成与测试）。

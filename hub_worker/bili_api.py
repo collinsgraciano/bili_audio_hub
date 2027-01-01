@@ -94,6 +94,11 @@ class BiliClient:
             h.update(headers)
         r = self.s.get(url, params=params, headers=h, timeout=timeout or self.timeout,
                        allow_redirects=allow_redirects)
+        if r.status_code == 412 and "finger/spi" not in url:
+            # 部分出口 IP（VPS/机房）不带匿名指纹 Cookie 时接口直接 412；取一次 buvid3/4 后重试
+            self.ensure_fingerprint(force=True)
+            r = self.s.get(url, params=params, headers=h, timeout=timeout or self.timeout,
+                           allow_redirects=allow_redirects)
         return r
 
     def _json(self, r):
@@ -206,6 +211,7 @@ class BiliClient:
 
     # ---------- 视频详情 ----------
     def view(self, bvid: str) -> dict:
+        self.ensure_fingerprint()
         j = self._json(self._get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bvid},
                                  timeout=max(self.timeout, 12)))
         code = j.get("code")
@@ -219,6 +225,7 @@ class BiliClient:
     # ---------- 音频流 ----------
     def playurl_audio(self, bvid: str, cid: int) -> dict:
         """取该分 P 的最佳音频流（DASH）。返回 {url, backup_urls, bandwidth, mime, codecs}。"""
+        self.ensure_fingerprint()
         params = {"bvid": bvid, "cid": cid, "fnval": 16, "fourk": 1, "qn": 0, "fnver": 0}
         j = self._json(self._get("https://api.bilibili.com/x/player/playurl", params=params,
                                  headers={"Referer": f"https://www.bilibili.com/video/{bvid}/"}))

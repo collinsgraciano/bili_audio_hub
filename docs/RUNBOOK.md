@@ -12,7 +12,7 @@
 | `hub/services/` | `scan.py` 频道全量扫描、`probe.py` 视频提交建书建任务、`jobs.py` 认领/租约/回报/看门狗、`books.py` 聚合与 `book_data`、`workers.py` 注册与令牌、`admin.py` 统计与设置视图、`config.py` 配置中心（白名单 schema / 写回 `.env.local` / 热应用 / 脱敏） |
 | `hub_worker/` | Worker：`client.py` 注册/心跳/claim/report、`bili_api.py` 直连 B 站取 playurl、`audio.py` 只下音频 + DeepFilter + mp3 + 切片、`hf.py` 先传 HF 并 HEAD 校验、`tg.py` BotPool 轮换、`runner.py` 线程槽 |
 | `migrations/` | `001_init.sql` 建表；`002_tg_bot_id_bigint.sql` 把 `telegram_bot_id` 改 bigint（Bot ID 已超 int32） |
-| `tests/` | pytest 全量（64 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心 |
+| `tests/` | pytest 全量（66 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试 |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
@@ -88,6 +88,28 @@ curl -s -X POST localhost:8000/api/hub/watchdog/run -H "X-Admin-Key: $K"
   - 批量提交中任一项校验失败 → 整批拒绝（400 `BAD_CONFIG`），不写文件、不改运行时、不写审计。
 - 无变化（提交值 == 当前生效值）→ 200 `updated: []`，不写文件不写审计。
 
+### 3.2 生产部署（VPS 单机 Docker Compose）
+
+线上实例：`http://117.55.234.219:8000`（管理台 `/admin`，健康检查 `/health`；服务器 `/root/bili_audio_hub`；GitHub `collinsgraciano/bili_audio_hub` 公开仓库，`git pull` 无需凭据）。
+
+```bash
+# 服务器首次部署
+git clone https://github.com/collinsgraciano/bili_audio_hub.git /root/bili_audio_hub
+cd /root/bili_audio_hub
+cp config/.env.example config/.env.local && chmod 600 config/.env.local   # 填 DB 口令/管理密钥/引导密钥/TG/HF
+bash scripts/deploy/git-server-deploy.sh     # 若 config/.env.local 不存在会自动生成随机密钥并打印
+
+# 日常更新（本地 git push 后）
+cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
+```
+
+- 编排文件 `docker-compose.prod.yml`：`postgres`（16-alpine，**不对公网暴露端口**，仅 compose 网络内 `postgres:5432`）+ `hub`（`docker/Dockerfile.hub`，映射 `0.0.0.0:8000`，健康检查打 `/health`）。
+- 配置挂载：宿主 `./config` → 容器 `/config`，`HUB_ENV_FILE=/config/.env.local`；管理台配置中心写回的就是宿主 `config/.env.local`（原子替换在挂载目录内完成，重建容器不丢）。
+- 智能构建：`requirements.txt`、`docker/Dockerfile.hub`+`docker-compose.prod.yml`、`hub/`+`hub_worker/`+`migrations/`+`scripts/` 任一 hash 变化才 `build`，否则仅 `down/up` 重启（`.cache_*`）。
+- 小内存机器（1C/1G）参数：postgres `shared_buffers=32MB / max_connections=40 / work_mem=2MB`；Hub 镜像 `MALLOC_ARENA_MAX=2`。实测占用：`bili_hub_api` ≈ 39MB、`bili_hub_pg` ≈ 41MB。
+- 日志：`docker logs --tail 100 bili_hub_api`（json-file 10m×3 轮转）。
+- 数据库：`docker exec -it bili_hub_pg psql -U hub_app -d bili_hub`；备份 `docker exec bili_hub_pg pg_dump -U hub_app -d bili_hub -Fc > /root/bili_hub_$(date +%Y%m%d).dump`。
+
 ## 4. 验收与测试
 
 ```bash
@@ -122,6 +144,7 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | `POST /scan` 返回 `blocked` / `BILI_RISK` | B 站风控（-352/-412/-403） | 确认请求是直连（`BILI_PROXY` 留空），稍后重试；仍失败则在 `.env.local` 配 `BILI_COOKIE`（测试账号）后重扫 |
+| 机房/ VPS 上 `view`/`playurl` 直接 HTTP 412（HTML 页） | 部分出口 IP 不带匿名指纹 Cookie 时 B 站直接 412 | `hub_worker/bili_api.py` 已处理：`view()`/`playurl_audio()` 请求前先 `ensure_fingerprint()` 取 buvid3/4，`_get()` 遇 412 强制刷新指纹重试一次；若仍 412 则配 `BILI_COOKIE` 或换出口 |
 | 提交视频 502 `BILI_PROBE_FAILED` | `view` 接口取不到分 P | 检查 bvid、网络/风控；稍后重提（幂等，不重复建任务） |
 | Worker 日志 `TG_NET ... write operation timed out` | socks 隧道下大文件上传 + requests 元组超时 | 已修为标量 `timeout=300.0`（`hub_worker/tg.py`）；确认 Worker 已用新代码启动 |
 | Worker 日志 `TG_429` | Bot 限流 | `BotPool` 自动换 Bot 冷却；频繁 429 则加 Bot 或降 `--slots` |
@@ -176,7 +199,7 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 | `hub_worker/`（注册/认领/下载/DF/mp3/切片/HF/TG/回报） | 已完成 |
 | `migrations/001_init.sql`、`002_tg_bot_id_bigint.sql` | 已完成并应用 |
 | `docker-compose.yml`（dev：postgres:16 + hub） | 已提供 |
-| `tests/`（64 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`） |
+| `tests/`（66 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`；B 站 412 重试 2 用例 `tests/test_bili_api_retry.py` 2 passed） |
 | `scripts/accept_phase1.py` + 报告 | F1~F5、F8 全 PASS（见 `var/accept_phase1_report.json`） |
 | `docs/RUNBOOK.md` | 本文件 |
 | `tests/test_sync_sql.py` | 属阶段三（同步迁移） |
