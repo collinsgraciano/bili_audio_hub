@@ -12,7 +12,7 @@
 | `hub/services/` | `scan.py` 频道全量扫描、`probe.py` 视频提交建书建任务、`jobs.py` 认领/租约/回报/看门狗、`books.py` 聚合与 `book_data`、`workers.py` 注册与令牌、`admin.py` 统计与设置视图、`config.py` 配置中心（白名单 schema / 写回 `.env.local` / 热应用 / 脱敏） |
 | `hub_worker/` | Worker：`client.py` 注册/心跳/claim/report、`bili_api.py` 直连 B 站取 playurl、`audio.py` 只下音频 + DeepFilter + mp3 + 切片、`hf.py` 先传 HF 并 HEAD 校验、`tg.py` BotPool 轮换、`runner.py` 线程槽 |
 | `migrations/` | `001_init.sql` 建表；`002_tg_bot_id_bigint.sql` 把 `telegram_bot_id` 改 bigint（Bot ID 已超 int32） |
-| `tests/` | pytest 全量（66 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试 |
+| `tests/` | pytest 全量（70 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试、App 投稿接口回退 |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
@@ -145,6 +145,7 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 | --- | --- | --- |
 | `POST /scan` 返回 `blocked` / `BILI_RISK` | B 站风控（-352/-412/-403） | 确认请求是直连（`BILI_PROXY` 留空），稍后重试；仍失败则在 `.env.local` 配 `BILI_COOKIE`（测试账号）后重扫 |
 | 机房/ VPS 上 `view`/`playurl` 直接 HTTP 412（HTML 页） | 部分出口 IP 不带匿名指纹 Cookie 时 B 站直接 412 | `hub_worker/bili_api.py` 已处理：`view()`/`playurl_audio()` 请求前先 `ensure_fingerprint()` 取 buvid3/4，`_get()` 遇 412 强制刷新指纹重试一次；若仍 412 则配 `BILI_COOKIE` 或换出口 |
+| VPS 上 `POST /scan` 恒 `blocked`/`BILI_RISK`（`x/space/wbi/arc/search` 直接 HTTP 412 HTML，带指纹/WBI 签名/Referer 均无效） | B 站对机房出口 IP 的空间 Web 接口做了 IP 级风控（`view`/`playurl` 同 IP 正常） | `BiliClient.list_space_videos()` 已自动回退：Web 空间接口失败时改用 App 投稿接口 `https://app.bilibili.com/x/v2/space/archive/cursor`（appkey `1d8b6e7d45233436` + md5 签名，`ps` 上限 20，**翻页游标是上一页最后一条的 `aid`（item.`param`），不是 `cursor`/`next_cursor`/`pn`**，后三者在此接口上会被忽略、重复返回第一页）；映射 `duration` 毫秒→秒、`ctime`→`pubdate`、`cover` http→https、`param`→`aid`；扫描日志出现 `回退 App 投稿接口` 与 `src=app`。单测 `tests/test_bili_api_app_fallback.py` |
 | 提交视频 502 `BILI_PROBE_FAILED` | `view` 接口取不到分 P | 检查 bvid、网络/风控；稍后重提（幂等，不重复建任务） |
 | Worker 日志 `TG_NET ... write operation timed out` | socks 隧道下大文件上传 + requests 元组超时 | 已修为标量 `timeout=300.0`（`hub_worker/tg.py`）；确认 Worker 已用新代码启动 |
 | Worker 日志 `TG_429` | Bot 限流 | `BotPool` 自动换 Bot 冷却；频繁 429 则加 Bot 或降 `--slots` |
@@ -199,7 +200,7 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 | `hub_worker/`（注册/认领/下载/DF/mp3/切片/HF/TG/回报） | 已完成 |
 | `migrations/001_init.sql`、`002_tg_bot_id_bigint.sql` | 已完成并应用 |
 | `docker-compose.yml`（dev：postgres:16 + hub） | 已提供 |
-| `tests/`（66 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`；B 站 412 重试 2 用例 `tests/test_bili_api_retry.py` 2 passed） |
+| `tests/`（70 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`；B 站 412 重试 2 用例 `tests/test_bili_api_retry.py` 2 passed） |
 | `scripts/accept_phase1.py` + 报告 | F1~F5、F8 全 PASS（见 `var/accept_phase1_report.json`） |
 | `docs/RUNBOOK.md` | 本文件 |
 | `tests/test_sync_sql.py` | 属阶段三（同步迁移） |

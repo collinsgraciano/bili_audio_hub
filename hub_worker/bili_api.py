@@ -16,6 +16,13 @@ import requests
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+# App 端投稿列表接口（Web WBI 空间接口对机房/部分出口 IP 恒返回 HTTP 412 时的回退）
+APP_UA = ("Mozilla/5.0 BiliDroid/6.0.0 (bbcallen@gmail.com) os/android model=Pixel6 "
+          "mobi_app=android build=6020000 osver=12 sdk=31 network=wifi")
+APP_KEY = "1d8b6e7d45233436"
+APP_SECRET = "560c52ccd288fed045859ed18bffd973"
+APP_ARCHIVE_CURSOR_URL = "https://app.bilibili.com/x/v2/space/archive/cursor"
+APP_PS_MAX = 20
 WBI_MIXIN_TAB = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9,
                  42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1,
                  60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
@@ -182,7 +189,20 @@ class BiliClient:
 
         返回 dict: {total, videos:[{bvid,title,length,...,duration?}], pages_fetched}
         max_count>0 时只取前 max_count 条（仍翻页到够数为止）。
+        先走 Web WBI 空间接口；该接口对机房/部分出口 IP 返回 HTTP 412 / -352 等风控时，
+        回退到 App 端投稿接口（appkey 签名 + aid 游标翻页）。
         """
+        try:
+            return self._list_space_web(mid, max_count=max_count, page_size=page_size,
+                                        delay=delay, max_pages=max_pages, log=log)
+        except Exception as e:  # noqa: BLE001
+            if log:
+                log(f"scan mid={mid} web 空间接口失败({type(e).__name__}: {str(e)[:160]})，回退 App 投稿接口")
+            return self._list_space_app(mid, max_count=max_count, delay=delay,
+                                        max_pages=max_pages, log=log)
+
+    def _list_space_web(self, mid, max_count: int = 0, page_size: int = 50,
+                        delay=(1.2, 2.6), max_pages: int = 200, log=None):
         videos, seen = [], set()
         pages_fetched, total = 0, 0
         for pn in range(1, max_pages + 1):
@@ -206,6 +226,95 @@ class BiliClient:
                 break
             if max_count and len(videos) >= max_count:
                 break
+            time.sleep(random.uniform(delay[0], delay[1]))
+        return {"total": total, "videos": videos, "pages_fetched": pages_fetched}
+
+    # ---------- App 端投稿列表（Web 412 回退） ----------
+    def app_sign(self, params: dict) -> dict:
+        """App 接口签名：md5(urlencode(sorted(参数+appkey+ts)) + APP_SECRET)。"""
+        p = {k: str(v) for k, v in params.items()}
+        p["appkey"] = APP_KEY
+        p["ts"] = str(int(time.time()))
+        query = urllib.parse.urlencode(sorted(p.items()))
+        p["sign"] = hashlib.md5((query + APP_SECRET).encode("utf-8")).hexdigest()
+        return p
+
+    @staticmethod
+    def _app_item_to_video(it: dict) -> dict:
+        """App item 映射为与 Web vlist 字段对齐的结构（duration 毫秒→秒，ctime→pubdate）。"""
+        dur_ms = int(it.get("duration") or 0)
+        cover = str(it.get("cover") or "")
+        if cover.startswith("http://"):
+            cover = "https://" + cover[len("http://"):]
+        try:
+            aid = int(it.get("param") or it.get("aid") or 0) or None
+        except (TypeError, ValueError):
+            aid = None
+        return {
+            "bvid": str(it.get("bvid") or "").strip(),
+            "aid": aid,
+            "title": str(it.get("title") or ""),
+            "author": str(it.get("author") or ""),
+            "pic": cover,
+            "duration": dur_ms // 1000 if dur_ms > 0 else 0,
+            "length": "",
+            "pubdate": int(it.get("ctime") or 0) or None,
+            "tname": str(it.get("tname") or ""),
+            "videos": int(it.get("videos") or 0),
+            "description": str(it.get("desc") or ""),
+        }
+
+    def space_archive_cursor_page(self, mid, aid=None, ps: int = APP_PS_MAX,
+                                  order: str = "pubdate") -> dict:
+        """App 端一页投稿（游标：上一页最后一条的 aid 作为下一页起点）。
+
+        返回 {total, has_next, items:[vlist 兼容结构], last_aid}。
+        """
+        ps = max(1, min(int(ps or APP_PS_MAX), APP_PS_MAX))
+        params = {"build": "6020000", "mobi_app": "android", "platform": "android",
+                  "vmid": str(mid), "ps": str(ps), "order": order}
+        if aid:
+            params["aid"] = str(aid)
+        r = self._get(APP_ARCHIVE_CURSOR_URL, params=self.app_sign(params),
+                      headers={"User-Agent": APP_UA, "Referer": "https://www.bilibili.com/"})
+        j = self._json(r)
+        code = j.get("code")
+        if code != 0:
+            raise BiliError(code, j.get("message", ""), "space-app")
+        data = j.get("data") or {}
+        items = [self._app_item_to_video(x) for x in (data.get("item") or [])]
+        last_aid = None
+        if items:
+            last_aid = items[-1].get("aid")
+        return {"total": int(data.get("count") or 0), "has_next": bool(data.get("has_next")),
+                "items": items, "last_aid": last_aid}
+
+    def _list_space_app(self, mid, max_count: int = 0, delay=(1.2, 2.6),
+                        max_pages: int = 200, log=None):
+        videos, seen = [], set()
+        pages_fetched, total, aid = 0, 0, None
+        for page_no in range(1, max_pages + 1):
+            page = self.space_archive_cursor_page(mid, aid=aid, ps=APP_PS_MAX)
+            pages_fetched += 1
+            total = page["total"] or total
+            items = page["items"]
+            for v in items:
+                bv = str(v.get("bvid") or "").strip()
+                if not bv or bv in seen:
+                    continue
+                seen.add(bv)
+                videos.append(v)
+                if max_count and len(videos) >= max_count:
+                    break
+            if log:
+                log(f"scan mid={mid} page={page_no} src=app got={len(items)} total={total} collected={len(videos)}")
+            if not items or not page["has_next"] or not page["last_aid"]:
+                break
+            if total and len(videos) >= total:
+                break
+            if max_count and len(videos) >= max_count:
+                break
+            aid = page["last_aid"]
             time.sleep(random.uniform(delay[0], delay[1]))
         return {"total": total, "videos": videos, "pages_fetched": pages_fetched}
 
