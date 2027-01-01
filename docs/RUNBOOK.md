@@ -29,9 +29,7 @@
 
 | 变量 | 说明 |
 | --- | --- |
-| `HUB_PG_ADMIN_DSN` | 管理员连接串，仅用于建库（`bili_hub` / `bili_hub_test`） |
-| `HUB_DB_NAME` / `HUB_DB_USER` / `HUB_DB_PASSWORD` | 库名与业务角色（建库时设为 owner） |
-| `HUB_DSN` | Hub / Worker / 脚本实际使用的连接串（指向 `bili_hub`） |
+| `HUB_PG_ADMIN_DSN` / `HUB_DB_NAME` / `HUB_DB_USER` / `HUB_DB_PASSWORD` / `HUB_DSN` | 本机开发/测试用（**2027-01-02 起已停用**：原放在 `202.93.4.34` 实例的 `bili_hub` / `bili_hub_test` 与角色 `hub_app` 已删除，以后统一在线上实例测试）；线上生产库为 VPS 本机独立容器 `bili_hub_pg` |
 | `HUB_ADMIN_KEY` | 管理 API 的 `X-Admin-Key` |
 | `HUB_WORKER_BOOTSTRAP_KEY` | Worker 注册引导密钥 |
 | `HUB_HOST` / `HUB_PORT` | Hub 监听地址（默认 `127.0.0.1:8000`） |
@@ -40,6 +38,8 @@
 | `HF_AUDIO_REPO` / `HF_AUDIO_TOKEN` / `HF_REVISION` | HF 数据集仓库（`PeterllTaylor/tg-aduio`）、写 Token、分支 |
 | `TEST_PROXY` | 本机访问 TG/HF 的 SOCKS5 代理（`socks5h://127.0.0.1:1081`，由 `tools/vps_socks.py` 提供） |
 | `DF_BIN` / `WORKER_SLOTS` | DF 可执行文件、默认并发槽数 |
+
+> 2027-01-02：`202.93.4.34`（`yt_aduio_book_one_to_all_v2` 的 PG 实例）上的 `bili_hub`、`bili_hub_test` 与角色 `hub_app` 已全部删除，该实例只剩 `audiobook` 库与 `audiobook_app` 角色；本地测试停用，统一在线上实例（`117.55.234.219:8000`）验证。生产库仍是 `117.55.234.219` 本机独立容器 `bili_hub_pg`（卷 `bili_audio_hub_pgdata`，备份 `scripts/db_backup.sh`）。
 
 4. 网络要点（本机实测结论）：
    - B 站 `view`/playurl **直连**可用；经 VPS 出口会 412 风控 → `BiliClient` 在 `BILI_PROXY` 为空时强制 `trust_env=False`，不会被同进程的 TG/HF 代理污染。

@@ -75,4 +75,4 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 状态
 
-- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6。
+- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6。2027-01-02：生产库保持独立部署（VPS 本机独立容器 `bili_hub_pg`，与 yt 项目实例无关）；原放在 `202.93.4.34` 实例的本地/测试库 `bili_hub`、`bili_hub_test` 与 `hub_app` 角色已删除，本地测试停用，以后统一在线上实例测试。
