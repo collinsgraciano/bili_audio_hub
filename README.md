@@ -8,11 +8,13 @@
 | --- | --- |
 | `PLAN.md` | 实施方案 v1（流程 / 命名规则 / 表结构 / 去重幂等 / 状态流转 / 失败重试 / 权限安全 / 兼容迁移 / 验收 / 三阶段） |
 | `docs/RUNBOOK.md` | 部署、启动、故障处理、Token 轮换、续跑演练、备份回滚 |
+| `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（打开笔记本、Secrets、更新重启、代理、并行会话、排查） |
 | `hub/`、`hub_worker/`、`migrations/` | 阶段一实现（Hub 服务 + Worker + 迁移 SQL） |
 | `hub/web/admin.html` | 管理台单文件前端（暗色 UI，无外部依赖）：总览 / 频道 / 视频书籍 / 任务队列 / Worker / 配置中心 / 审计日志 |
+| `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | Colab 笔记本生成器与生成物（每次运行强制从 GitHub 拉最新代码，纯 Python 单元） |
 | `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（postgres + hub）、服务器配置模板 |
 | `scripts/deploy/git-server-deploy.sh` | 服务器端一键部署（`git pull` → 检查/生成 `config/.env.local` → 智能构建 → 重启 → 健康检查） |
-| `tests/`、`scripts/accept_phase1.py` | 66 个 pytest 用例 + F1~F5/F8 验收脚本 |
+| `tests/`、`scripts/accept_phase1.py` | 76 个 pytest 用例 + F1~F5/F8 验收脚本 |
 
 ## 生产部署（VPS Docker）
 
@@ -45,6 +47,18 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 - **配置中心**：8 组配置可视化编辑（命名与分类、租约与重试、扫描与 B 站访问、音频与切片、TG、HF、Worker 启动参数、引导密钥）。敏感项（Bot Token / HF Token / Cookie / 引导密钥）只显示「已设置/未设置」，留空=不修改，填 `-`=清空；保存写回 `.env.local`（保留注释、原子替换、0600）并热更新运行时。标「立即生效」的改完即生效；标「Worker」的写入配置后需重启 Worker（或重新拉取 `/config`）生效。`HUB_DSN` / `HUB_ADMIN_KEY` 等只读项不可在页面改。
 - **审计日志**：最近 200 条操作，点开看 detail JSON（配置修改只记键名不记值）。
 
+## Colab Worker（阶段二）
+
+笔记本：`colab/hub_worker_colab.ipynb`（由 `scripts/gen_colab.py` 生成，改单元格内容请改生成器后重跑）。
+
+- **打开**：`https://colab.research.google.com/github/collinsgraciano/bili_audio_hub/blob/main/colab/hub_worker_colab.ipynb`
+  （或 Colab 里 `文件 → 打开笔记本 → GitHub` 粘贴该仓库地址）。
+- **每次运行都从 GitHub 取最新代码**：第 ① 单元执行 `git clone --depth 1` 或 `git fetch --depth 1 origin main` + `git reset --hard FETCH_HEAD`（强制与远端一致），再装 `ffmpeg`、`deep-filter 0.5.6`（`/opt/deep-filter`）、`requests/PySocks`。
+- **引导密钥**：左侧 🔑 Secrets 添加 `HUB_WORKER_BOOTSTRAP_KEY`（或运行时按提示输入）；笔记本内**不写任何 TG/HF/DB/管理密钥**（TG/HF 配置由 Hub `/api/worker/config` 下发到 Worker 内存），密钥以环境变量传给 Worker 子进程（`ps` 不可见），Worker 令牌只在内存。
+- **单元**：① 拉代码+装依赖 → ② 参数（`HUB_URL/SLOTS/MAX_JOBS/IDLE_EXIT/WORKER_PROXY/BILI_PROXY/BILI_COOKIE`）→ ③ 后台启动 `python -m hub_worker --runtime colab`（日志 `/content/hub_worker.log`、PID `/content/hub_worker.pid`）→ ④ 看状态/日志 → ⑤ **更新代码并重启**（停旧 → 拉最新 → 装依赖 → 起新，调试用）→ ⑥ 优雅停止（SIGINT drain）。
+- **重新生成**：`python scripts/gen_colab.py [--dry-run] [--hub-url URL] [--repo URL] [--branch main] [--output PATH]`；生成时校验所有代码单元可编译、无明文密钥（正则扫描 Bot Token / `hf_` / 带密码 DSN / 管理密钥赋值）。
+- 详细说明见 `docs/COLAB_GUIDE.md`。已用该启动参数对线上 Hub 冒烟：本地执行 `python -m hub_worker --hub http://117.55.234.219:8000 --runtime colab --slots 1 --idle-exit 2` 注册成功（`online ... bots=14 hf_repo=PeterllTaylor/tg-aduio tg_chat=-1003687236241`）并正常退出。
+
 ## 一句话架构
 
 - **Hub 机器（新 VPS）**：管理端 + Worker API + 独立库 `bili_hub` + 调度（频道全量扫描、探测、看门狗、聚合、阶段三同步）。只存元数据与指针（TG `file_id`、HF 外链），**不存音频**。
@@ -59,4 +73,4 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 状态
 
-- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`；待进入阶段二（Colab 脚本生成与测试）。
+- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6。

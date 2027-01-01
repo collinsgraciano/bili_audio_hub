@@ -12,7 +12,9 @@
 | `hub/services/` | `scan.py` 频道全量扫描、`probe.py` 视频提交建书建任务、`jobs.py` 认领/租约/回报/看门狗、`books.py` 聚合与 `book_data`、`workers.py` 注册与令牌、`admin.py` 统计与设置视图、`config.py` 配置中心（白名单 schema / 写回 `.env.local` / 热应用 / 脱敏） |
 | `hub_worker/` | Worker：`client.py` 注册/心跳/claim/report、`bili_api.py` 直连 B 站取 playurl、`audio.py` 只下音频 + DeepFilter + mp3 + 切片、`hf.py` 先传 HF 并 HEAD 校验、`tg.py` BotPool 轮换、`runner.py` 线程槽 |
 | `migrations/` | `001_init.sql` 建表；`002_tg_bot_id_bigint.sql` 把 `telegram_bot_id` 改 bigint（Bot ID 已超 int32） |
-| `tests/` | pytest 全量（70 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试、App 投稿接口回退 |
+| `tests/` | pytest 全量（76 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试、App 投稿接口回退、Colab 生成器（结构/编译/无密钥/CLI） |
+| `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | 阶段二 Colab 笔记本生成器与生成物（每次运行 `git fetch + reset --hard` 拉 GitHub 最新代码；校验无明文密钥） |
+| `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（Secrets、参数、更新重启、多会话并行、排查） |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
@@ -110,6 +112,15 @@ cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
 - 日志：`docker logs --tail 100 bili_hub_api`（json-file 10m×3 轮转）。
 - 数据库：`docker exec -it bili_hub_pg psql -U hub_app -d bili_hub`；备份 `docker exec bili_hub_pg pg_dump -U hub_app -d bili_hub -Fc > /root/bili_hub_$(date +%Y%m%d).dump`。
 
+### 3.3 Colab Worker（阶段二，见 `docs/COLAB_GUIDE.md`）
+
+- 笔记本：`colab/hub_worker_colab.ipynb`（生成器 `scripts/gen_colab.py`，`--dry-run` 只校验不写；`--hub-url/--repo/--branch/--output` 可覆盖）。
+- 直链打开：`https://colab.research.google.com/github/collinsgraciano/bili_audio_hub/blob/main/colab/hub_worker_colab.ipynb`。
+- 第 ① 单元每次运行都 `git fetch --depth 1 origin main` + `git reset --hard FETCH_HEAD`（首次 `git clone --depth 1`），再装 `ffmpeg`、`deep-filter 0.5.6`（`/opt/deep-filter`）、`requests/PySocks`；第 ⑤ 单元「更新代码并重启」= 优雅停旧 → 拉最新 → 装依赖 → 起新。
+- 引导密钥走 Colab Secrets（`HUB_WORKER_BOOTSTRAP_KEY`）或 `getpass`，以环境变量传给 Worker 子进程（不出现在命令行参数/笔记本中）；TG/HF 配置由 `/api/worker/config` 下发到 Worker 内存。
+- 冒烟（已做）：本机 `HUB_WORKER_BOOTSTRAP_KEY=... python -m hub_worker --hub http://117.55.234.219:8000 --slots 1 --runtime colab --display-name colab-smoke --poll-interval 1 --idle-exit 2` → 注册 `colab-a34811cb`、拉到 `bots=14 hf_repo=PeterllTaylor/tg-aduio tg_chat=-1003687236241`、空 claim 两次退出；线上库留有 `colab-a34811cb`（offline）记录。
+- 避免与生产任务抢跑：调试时在 ② 里设 `MAX_JOBS=1` 或 `IDLE_EXIT=3`；注意线上库已有 1 个频道 50 条 `discovered` 视频、暂无 queued 任务。
+
 ## 4. 验收与测试
 
 ```bash
@@ -200,7 +211,7 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 | `hub_worker/`（注册/认领/下载/DF/mp3/切片/HF/TG/回报） | 已完成 |
 | `migrations/001_init.sql`、`002_tg_bot_id_bigint.sql` | 已完成并应用 |
 | `docker-compose.yml`（dev：postgres:16 + hub） | 已提供 |
-| `tests/`（70 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`；B 站 412 重试 2 用例 `tests/test_bili_api_retry.py` 2 passed） |
+| `tests/`（76 用例） | 全部通过（2027-01-01 全量回归 56 passed，14m23s，见 `var/pytest5.log`；管理台新增 8 用例 `tests/test_admin_ui.py` 8 passed，见 `var/pytest_admin.log`；B 站 412 重试 2 用例 `tests/test_bili_api_retry.py` 2 passed；App 回退 4 用例 `tests/test_bili_api_app_fallback.py` 4 passed；Colab 生成器 6 用例 `tests/test_gen_colab.py` 6 passed） |
 | `scripts/accept_phase1.py` + 报告 | F1~F5、F8 全 PASS（见 `var/accept_phase1_report.json`） |
 | `docs/RUNBOOK.md` | 本文件 |
 | `tests/test_sync_sql.py` | 属阶段三（同步迁移） |
