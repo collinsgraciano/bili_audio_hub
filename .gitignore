@@ -1,0 +1,11 @@
+# 密钥与本地数据
+.env
+.env.local
+var/
+*.whl
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# 部署缓存 hash
+.cache_*

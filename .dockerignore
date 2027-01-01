@@ -1,0 +1,11 @@
+.git
+.env
+.env.local
+config
+var
+tests
+*.md
+__pycache__
+*.pyc
+.pytest_cache
+.cache_*

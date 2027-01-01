@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bili_audio_hub · 管理台</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b232d; --line: #2a333f; --line2: #39424f;
+    --text: #e6edf3; --muted: #8b98a8; --accent: #4f8cff; --accent2: #2f6bdb;
+    --green: #2ea043; --green-bg: rgba(46,160,67,.16); --blue: #3b82f6; --blue-bg: rgba(59,130,246,.16);
+    --amber: #d29922; --amber-bg: rgba(210,153,34,.16); --red: #f85149; --red-bg: rgba(248,81,73,.16);
+    --purple: #a371f7; --purple-bg: rgba(163,113,247,.16); --gray-bg: rgba(139,152,168,.14);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); }
+  .small { font-size: 12px; }
+  .muted { color: var(--muted); }
+  [hidden] { display: none !important; }
+
+  /* ── 登录门 ── */
+  #login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: radial-gradient(900px 500px at 30% 10%, rgba(79,140,255,.16), transparent 60%), var(--bg); }
+  .login-card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 30px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  .login-card h1 { margin: 0 0 6px; font-size: 20px; }
+  .login-card p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+  .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #4f8cff, #8b5cf6); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; font-size: 18px; margin-bottom: 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 12px; color: var(--muted); }
+  input[type=text], input[type=password], input[type=number], select, textarea {
+    width: 100%; background: #0f1520; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,140,255,.18); }
+  textarea { resize: vertical; min-height: 64px; font-family: var(--mono); font-size: 12.5px; }
+  .btn { background: #202a36; border: 1px solid var(--line2); border-radius: 8px; padding: 7px 14px; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+  .btn:hover { background: #293443; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+  .btn.primary:hover { background: var(--accent); }
+  .btn.danger { color: #ff7b72; border-color: rgba(248,81,73,.5); }
+  .btn.danger:hover { background: rgba(248,81,73,.14); }
+  .btn.ok { color: #56d364; border-color: rgba(46,160,67,.55); }
+  .btn.xs { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+  .btn.block { width: 100%; padding: 9px; }
+  .login-err { color: #ff7b72; font-size: 12.5px; min-height: 18px; margin-top: 8px; }
+
+  /* ── 布局 ── */
+  #app { display: flex; min-height: 100vh; }
+  .side { width: 208px; flex: 0 0 208px; background: #0b0f15; border-right: 1px solid var(--line); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+  .brand { padding: 18px 16px 14px; display: flex; gap: 10px; align-items: center; border-bottom: 1px solid var(--line); }
+  .brand .logo { margin: 0; width: 32px; height: 32px; font-size: 15px; border-radius: 8px; }
+  .brand b { display: block; font-size: 14px; }
+  .brand small { color: var(--muted); font-size: 11px; }
+  .nav { padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; flex: 1; overflow: auto; }
+  .nav button { text-align: left; background: none; border: none; color: var(--muted); padding: 9px 12px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; width: 100%; }
+  .nav button:hover { background: var(--panel); color: var(--text); }
+  .nav button.active { background: rgba(79,140,255,.14); color: #cfe0ff; font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+  .nav .nav-count { font-size: 11px; color: var(--muted); background: var(--gray-bg); border-radius: 10px; padding: 1px 7px; }
+  .side-foot { padding: 12px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: #2ea043; box-shadow: 0 0 0 3px rgba(46,160,67,.2); }
+  .dot.bad { background: #f85149; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; border-bottom: 1px solid var(--line); background: rgba(13,17,23,.86); backdrop-filter: blur(6px); position: sticky; top: 0; z-index: 5; }
+  .topbar h1 { font-size: 17px; margin: 0; }
+  .topbar .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  #content { padding: 20px 22px 60px; max-width: 1500px; width: 100%; }
+
+  /* ── 通用组件 ── */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 15px; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+  .card.error { border-color: rgba(248,81,73,.5); color: #ff9b94; }
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .stat .k { color: var(--muted); font-size: 12px; }
+  .stat .v { font-size: 24px; font-weight: 650; margin-top: 4px; letter-spacing: .2px; }
+  .stat .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 9px; border-radius: 20px; background: var(--gray-bg); color: var(--muted); border: 1px solid transparent; white-space: nowrap; }
+  .chip b { color: var(--text); font-weight: 600; }
+  .chip-ok { background: var(--green-bg); color: #56d364; }
+  .chip-blue { background: var(--blue-bg); color: #79b8ff; }
+  .chip-warn { background: var(--amber-bg); color: #e3b341; }
+  .chip-red { background: var(--red-bg); color: #ff7b72; }
+  .chip-purple { background: var(--purple-bg); color: #d2a8ff; }
+  .b { display: inline-block; font-size: 11.5px; line-height: 1.5; padding: 1px 8px; border-radius: 20px; background: var(--gray-bg); color: var(--muted); white-space: nowrap; }
+  .b-green, .b-ok { background: var(--green-bg); color: #56d364; }
+  .b-blue { background: var(--blue-bg); color: #79b8ff; }
+  .b-amber { background: var(--amber-bg); color: #e3b341; }
+  .b-red { background: var(--red-bg); color: #ff7b72; }
+  .b-purple { background: var(--purple-bg); color: #d2a8ff; }
+  .b-dim { opacity: .65; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.tbl th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: rgba(255,255,255,.015); }
+  table.tbl td { padding: 8px 10px; border-bottom: 1px solid rgba(42,51,63,.65); vertical-align: middle; }
+  table.tbl tr:last-child td { border-bottom: none; }
+  table.tbl tr:hover td { background: rgba(255,255,255,.022); }
+  .tbl-wrap { overflow-x: auto; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar .grow { flex: 1; }
+  .toolbar input[type=text], .toolbar select { width: auto; min-width: 140px; padding: 7px 10px; }
+  .progress { height: 6px; background: #0f1520; border-radius: 4px; overflow: hidden; min-width: 70px; }
+  .progress > i { display: block; height: 100%; background: linear-gradient(90deg, #2f6bdb, #56b6c2); border-radius: 4px; }
+  .empty { color: var(--muted); padding: 26px; text-align: center; font-size: 13px; }
+  .pager { display: flex; align-items: center; gap: 10px; justify-content: flex-end; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+  .kv-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px dashed rgba(42,51,63,.7); font-size: 12.5px; }
+  .kv-row:last-child { border-bottom: none; }
+  .kv-row .k { color: var(--muted); }
+
+  /* ── 配置页 ── */
+  .cfg-banner { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .cfg-item { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 6px 18px; padding: 12px 0; border-bottom: 1px solid rgba(42,51,63,.65); }
+  .cfg-item:last-child { border-bottom: none; }
+  .cfg-label { font-size: 13.5px; font-weight: 500; }
+  .cfg-label .key { display: block; color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 400; margin-top: 2px; }
+  .cfg-ctl { display: flex; flex-direction: column; gap: 6px; }
+  .cfg-ctl input[type=text], .cfg-ctl input[type=password], .cfg-ctl input[type=number], .cfg-ctl textarea { max-width: 560px; }
+  .cfg-hint { color: var(--muted); font-size: 12px; }
+  .cfg-item.dirty { background: rgba(210,153,34,.06); border-radius: 8px; padding-left: 8px; margin-left: -8px; }
+  .cfg-item.dirty .cfg-label .key::after { content: " · 已修改"; color: #e3b341; }
+  .savebar { position: sticky; bottom: 0; background: rgba(13,17,23,.94); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 10px; margin-top: 8px; backdrop-filter: blur(6px); box-shadow: 0 -8px 24px rgba(0,0,0,.35); }
+  .savebar .grow { flex: 1; }
+  .switch { position: relative; display: inline-block; width: 42px; height: 24px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: #2a333f; border-radius: 24px; cursor: pointer; transition: .18s; }
+  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #8b98a8; border-radius: 50%; transition: .18s; }
+  .switch input:checked + span { background: rgba(46,160,67,.55); }
+  .switch input:checked + span::before { transform: translateX(18px); background: #fff; }
+
+  /* ── 弹窗 / 抽屉 ── */
+  #modal { position: fixed; inset: 0; z-index: 50; display: none; }
+  #modal.open { display: block; }
+  .mask { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  .drawer { position: absolute; top: 0; right: 0; height: 100%; width: min(680px, 96vw); background: #10161e; border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -20px 0 50px rgba(0,0,0,.5); animation: slidein .16s ease-out; }
+  .drawer.wide { width: min(1120px, 97vw); }
+  @keyframes slidein { from { transform: translateX(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+  .drawer-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .drawer-head h3 { margin: 0; font-size: 14.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-body { padding: 16px 18px 30px; overflow: auto; flex: 1; }
+  .icon-btn { background: none; border: 1px solid var(--line); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; color: var(--muted); font-size: 16px; line-height: 1; }
+  .icon-btn:hover { color: var(--text); background: var(--panel2); }
+  .subtabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .subtabs button { background: none; border: 1px solid transparent; color: var(--muted); padding: 5px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .subtabs button:hover { color: var(--text); }
+  .subtabs button.active { background: var(--panel2); border-color: var(--line); color: var(--text); }
+  pre.json { background: #0b1017; border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; font-family: var(--mono); white-space: pre-wrap; word-break: break-all; margin: 0; }
+  .log-line { display: grid; grid-template-columns: 132px 52px 86px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px dashed rgba(42,51,63,.6); font-size: 12.5px; align-items: start; }
+  .log-line .t { color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding-top: 1px; }
+  .log-line .m { word-break: break-word; }
+  .form-modal .field { margin-bottom: 12px; }
+  .form-modal .row { display: flex; gap: 12px; }
+  .form-modal .row > * { flex: 1; }
+
+  /* ── toast ── */
+  #toasts { position: fixed; right: 18px; bottom: 18px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+  .toast { background: #1b232d; border: 1px solid var(--line2); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: slidein .16s ease-out; word-break: break-word; }
+  .toast.ok { border-left-color: var(--green); }
+  .toast.err { border-left-color: var(--red); }
+  .toast.warn { border-left-color: var(--amber); }
+
+  @media (max-width: 900px) {
+    .side { width: 64px; flex-basis: 64px; }
+    .brand b, .brand small, .nav button span.lbl, .side-foot { display: none; }
+    .brand { justify-content: center; padding: 14px 8px; }
+    .nav button { justify-content: center; padding: 10px 4px; }
+    .cfg-item { grid-template-columns: 1fr; }
+    .topbar { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 登录门 -->
+<div id="login">
+  <form class="login-card" onsubmit="doLogin(event)">
+    <div class="logo">b</div>
+    <h1>bili_audio_hub 管理台</h1>
+    <p>输入 <code>HUB_ADMIN_KEY</code>（见项目根目录 <code>.env.local</code>）。密钥只保存在当前浏览器本地。</p>
+    <div class="field">
+      <label for="login-key">管理密钥（X-Admin-Key）</label>
+      <input type="password" id="login-key" autocomplete="current-password" placeholder="粘贴 HUB_ADMIN_KEY">
+    </div>
+    <button class="btn primary block" id="login-btn" type="submit">进入管理台</button>
+    <div class="login-err" id="login-err"></div>
+  </form>
+</div>
+
+<!-- 主界面 -->
+<div id="app" hidden>
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">b</div>
+      <div><b>Bili Audio Hub</b><small>阶段一 · 管理台</small></div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <div><span class="dot" id="h-dot"></span><span id="h-text">连接中…</span></div>
+      <div id="h-watch" style="margin-top:4px"></div>
+    </div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <h1 id="page-title">总览</h1>
+      <div class="actions">
+        <label class="check"><input type="checkbox" id="auto-refresh"> 自动刷新 5s</label>
+        <button class="btn" onclick="runWatchdog()" title="立即回收过期租约、标记离线 Worker">看门狗</button>
+        <button class="btn" onclick="refresh(true)">刷新</button>
+        <button class="btn" onclick="logout()">退出</button>
+      </div>
+    </header>
+    <div id="content"></div>
+  </main>
+</div>
+
+<!-- 弹窗容器 -->
+<div id="modal"><div class="mask" onclick="closeModal()"></div><div class="drawer" id="drawer"></div></div>
+<div id="toasts"></div>
+
+<script>
+'use strict';
+
+/* ══════════════════════════ 基础工具 ══════════════════════════ */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const state = {
+  key: localStorage.getItem('hub_admin_key') || '',
+  tab: 'overview',
+  auto: false,
+  health: null,
+  detail: null,
+  detailTab: 'chapters',
+  auditItems: {},
+  cfg: null,
+  cfgDirty: {},
+  pages: { videos: 0, jobs: 0 },
+  filters: { videos: { status: '', q: '' }, jobs: { status: '', q: '' } },
+  busy: false,
+};
+
+const TABS = [
+  { id: 'overview', label: '总览' },
+  { id: 'channels', label: '频道' },
+  { id: 'videos', label: '视频 / 书籍' },
+  { id: 'jobs', label: '任务队列' },
+  { id: 'workers', label: 'Worker' },
+  { id: 'config', label: '配置中心' },
+  { id: 'audit', label: '审计日志' },
+];
+
+function fmtTime(s) {
+  if (!s) return '—';
+  const t = new Date(String(s).replace(/(\.\d{3})\d+/, '$1'));
+  if (isNaN(t.getTime())) return String(s);
+  const p = n => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`;
+}
+function fmtTimeShort(s) {
+  if (!s) return '—';
+  const t = new Date(String(s).replace(/(\.\d{3})\d+/, '$1'));
+  if (isNaN(t.getTime())) return String(s);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
+}
+function fmtBytes(n) {
+  n = Number(n || 0);
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+  return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+function fmtDur(sec) {
+  sec = Math.round(Number(sec || 0));
+  if (sec <= 0) return '—';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h) return `${h}h${String(m).padStart(2, '0')}m`;
+  if (m) return `${m}m${String(s).padStart(2, '0')}s`;
+  return s + 's';
+}
+function trunc(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '…' : s; }
+
+const BADGE = {
+  done: 'b-green', success: 'b-green', uploaded: 'b-green', online: 'b-green', ok: 'b-green',
+  running: 'b-blue', leased: 'b-blue', processing: 'b-blue', queued: 'b-blue', discovered: 'b-dim',
+  pending: 'b-dim', cancelled: 'b-dim', skipped: 'b-dim', offline: 'b-dim',
+  partial: 'b-amber', retry: 'b-amber',
+  failed: 'b-red', dead: 'b-red', blocked: 'b-red', disabled: 'b-red', revoked: 'b-red', error: 'b-red',
+};
+function badge(s) {
+  s = String(s || '');
+  return `<span class="b ${BADGE[s] || ''}">${esc(s || '—')}</span>`;
+}
+function upBadge(tg, hf) {
+  const a = tg === 'uploaded' ? '<span class="b b-green">TG ✓</span>' : `<span class="b">TG ${esc(tg || '—')}</span>`;
+  const b = hf === 'uploaded' ? '<span class="b b-green">HF ✓</span>' : `<span class="b">HF ${esc(hf || '—')}</span>`;
+  return a + ' ' + b;
+}
+
+function toast(msg, type) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + (type || '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 300); }, type === 'err' ? 7000 : 4200);
+}
+
+/* ══════════════════════════ API ══════════════════════════ */
+async function api(path, opts) {
+  opts = opts || {};
+  const init = { method: opts.method || 'GET', headers: { 'X-Admin-Key': state.key } };
+  if (opts.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  let res;
+  try {
+    res = await fetch('/api/hub' + path, init);
+  } catch (e) {
+    throw new Error('无法连接 Hub：' + e.message);
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* ignore */ }
+  if (res.status === 401) {
+    if (state.key) showLogin('管理密钥无效或已变更，请重新输入');
+    throw new Error('UNAUTHORIZED');
+  }
+  if (!res.ok || (data && data.ok === false && data.error)) {
+    const e = new Error((data && data.error && data.error.message) || ('HTTP ' + res.status));
+    e.code = data && data.error && data.error.code;
+    e.status = res.status;
+    throw e;
+  }
+  return data;
+}
+
+/* ══════════════════════════ 登录 / 登出 ══════════════════════════ */
+function showLogin(msg) {
+  $('#app').hidden = true;
+  $('#login').hidden = false;
+  $('#login-err').textContent = msg || '';
+  $('#login-key').value = '';
+  setTimeout(() => $('#login-key').focus(), 30);
+}
+function logout() {
+  localStorage.removeItem('hub_admin_key');
+  state.key = '';
+  state.auto = false;
+  $('#auto-refresh').checked = false;
+  showLogin('');
+}
+async function doLogin(ev) {
+  ev.preventDefault();
+  const key = $('#login-key').value.trim();
+  if (!key) { $('#login-err').textContent = '请输入管理密钥'; return; }
+  const btn = $('#login-btn');
+  btn.disabled = true; btn.textContent = '验证中…';
+  state.key = key;
+  try {
+    await api('/stats');
+    localStorage.setItem('hub_admin_key', key);
+    $('#login-err').textContent = '';
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    startApp();
+  } catch (e) {
+    state.key = '';
+    $('#login-err').textContent = e.message === 'UNAUTHORIZED' ? '密钥不正确，请核对 .env.local 的 HUB_ADMIN_KEY' : ('验证失败：' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '进入管理台';
+  }
+}
+
+/* ══════════════════════════ 导航与刷新 ══════════════════════════ */
+function renderNav() {
+  const counts = state.navCounts || {};
+  $('#nav').innerHTML = TABS.map(t => {
+    const c = counts[t.id] ? `<span class="nav-count">${counts[t.id]}</span>` : '';
+    return `<button class="${state.tab === t.id ? 'active' : ''}" onclick="switchTab('${t.id}')"><span class="lbl">${esc(t.label)}</span>${c}</button>`;
+  }).join('');
+  const cur = TABS.find(t => t.id === state.tab);
+  $('#page-title').textContent = cur ? cur.label : '';
+}
+function switchTab(id) {
+  if (state.tab === id) return;
+  state.tab = id;
+  closeModal();
+  renderNav();
+  $('#content').innerHTML = '<div class="empty">加载中…</div>';
+  refresh(true);
+}
+async function refreshHealth() {
+  try {
+    const r = await fetch('/health', { cache: 'no-store' });
+    const d = await r.json();
+    state.health = d;
+    $('#h-dot').className = 'dot ' + (d.ok ? 'ok' : 'bad');
+    $('#h-text').textContent = d.ok ? `Hub 正常 · v${d.version}` : 'Hub 数据库异常';
+    const w = d.watchdog || {};
+    $('#h-watch').textContent = w.last_run_at ? `看门狗已运行 ${w.runs} 次` : '看门狗启动中…';
+  } catch (e) {
+    $('#h-dot').className = 'dot bad';
+    $('#h-text').textContent = 'Hub 不可达';
+  }
+}
+async function refresh(showLoading) {
+  if (state.busy) return;
+  state.busy = true;
+  const el = $('#content');
+  try {
+    await refreshHealth();
+    if (state.tab === 'overview') await renderOverview(el);
+    else if (state.tab === 'channels') await renderChannels(el);
+    else if (state.tab === 'videos') await renderVideos(el);
+    else if (state.tab === 'jobs') await renderJobs(el);
+    else if (state.tab === 'workers') await renderWorkers(el);
+    else if (state.tab === 'config') await renderConfig(el);
+    else if (state.tab === 'audit') await renderAudit(el);
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') {
+      el.innerHTML = `<div class="card error">加载失败：${esc(e.message)}<div style="margin-top:10px"><button class="btn" onclick="refresh(true)">重试</button></div></div>`;
+    }
+  } finally {
+    state.busy = false;
+  }
+}
+async function runWatchdog() {
+  try {
+    const r = await api('/watchdog/run', { method: 'POST' });
+    const n = (r.expired_jobs || []).length;
+    toast(`看门狗执行完成：回收过期任务 ${n} 个，离线 Worker ${r.offline_workers || 0} 个，复位章节 ${r.reset_chapters || 0}`, 'ok');
+    refresh(false);
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('看门狗执行失败：' + e.message, 'err'); }
+}
+
+/* ══════════════════════════ 弹窗 ══════════════════════════ */
+function openModal(titleHtml, bodyHtml, opts) {
+  opts = opts || {};
+  const d = $('#drawer');
+  d.className = 'drawer' + (opts.wide ? ' wide' : '');
+  d.innerHTML = `<div class="drawer-head"><h3>${titleHtml}</h3><button class="icon-btn" onclick="closeModal()" title="关闭 (Esc)">×</button></div><div class="drawer-body">${bodyHtml}</div>`;
+  $('#modal').classList.add('open');
+  state.modalOpen = true;
+}
+function closeModal() {
+  $('#modal').classList.remove('open');
+  $('#drawer').innerHTML = '';
+  state.modalOpen = false;
+  state.detail = null;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.modalOpen) closeModal(); });
+
+/* ══════════════════════════ 总览 ══════════════════════════ */
+async function renderOverview(el) {
+  const [st, aud] = await Promise.all([api('/stats'), api('/audit?limit=8')]);
+  const jobsMap = {}; (st.jobs_by_status || []).forEach(x => jobsMap[x.status] = Number(x.n));
+  const ch = st.chapters || {};
+  const online = (st.workers || []).filter(w => w.status === 'online').length;
+  const active = (jobsMap.queued || 0) + (jobsMap.leased || 0) + (jobsMap.running || 0);
+  const videosTotal = (st.videos_by_status || []).reduce((a, x) => a + Number(x.n), 0);
+  state.navCounts = { channels: (st.channels || {}).total || 0, videos: videosTotal, jobs: active };
+
+  const jobOrder = ['queued', 'leased', 'running', 'done', 'dead', 'failed', 'cancelled'];
+  const jobChips = jobOrder.filter(k => jobsMap[k]).map(k => `<span class="chip ${k === 'done' ? 'chip-ok' : (k === 'dead' || k === 'failed' ? 'chip-red' : 'chip-blue')}">${esc(k)} <b>${jobsMap[k]}</b></span>`).join('') || '<span class="muted small">暂无任务</span>';
+  const bookChips = (st.books_by_status || []).map(x => `<span class="chip">${esc(x.book_status)} <b>${x.n}</b></span>`).join('');
+  const videoChips = (st.videos_by_status || []).map(x => `<span class="chip">${esc(x.status)} <b>${x.n}</b></span>`).join('');
+  const donePct = ch.total ? Math.round((Number(ch.done || 0) / Number(ch.total)) * 100) : 0;
+
+  const runs = (st.scan_runs || []).map(r => `<tr>
+      <td class="mono">#${r.run_id}</td><td class="mono">${r.channel_mid}</td><td>${esc(r.trigger)}</td><td>${badge(r.status)}</td>
+      <td>${r.pages_fetched}</td><td>${r.videos_seen}</td><td>+${r.videos_new}</td><td class="muted small">${fmtTimeShort(r.started_at)}</td></tr>`).join('')
+    || '<tr><td colspan="8" class="empty">暂无扫描记录</td></tr>';
+
+  el.innerHTML = `
+    <div class="grid-cards">
+      <div class="stat"><div class="k">频道</div><div class="v">${(st.channels || {}).total || 0}</div><div class="s">启用 ${(st.channels || {}).enabled || 0}</div></div>
+      <div class="stat"><div class="k">视频（已发现投稿）</div><div class="v">${videosTotal}</div><div class="s">${(st.videos_by_status || []).map(x => esc(x.status) + ' ' + x.n).join(' · ') || '—'}</div></div>
+      <div class="stat"><div class="k">活动任务</div><div class="v">${active}</div><div class="s">排队 ${jobsMap.queued || 0} · 租用 ${jobsMap.leased || 0} · 运行 ${jobsMap.running || 0}</div></div>
+      <div class="stat"><div class="k">已完成任务</div><div class="v">${jobsMap.done || 0}</div><div class="s">失败/死亡 ${(jobsMap.dead || 0) + (jobsMap.failed || 0)}</div></div>
+      <div class="stat"><div class="k">章节双传完成</div><div class="v">${ch.done || 0} <span class="muted" style="font-size:14px;font-weight:400">/ ${ch.total || 0}</span></div><div class="s">TG ${ch.tg_uploaded || 0} · HF ${ch.hf_uploaded || 0} · 体积 ${fmtBytes(ch.total_bytes)}</div>
+        <div class="progress" style="margin-top:8px"><i style="width:${donePct}%"></i></div></div>
+      <div class="stat"><div class="k">Worker</div><div class="v">${online} <span class="muted" style="font-size:14px;font-weight:400">在线 / ${(st.workers || []).length}</span></div><div class="s">${(st.workers || []).filter(w => w.status === 'online').map(w => esc(w.worker_id)).slice(0, 3).join('、') || '暂无在线 Worker'}</div></div>
+    </div>
+    <div class="card"><h2>任务状态分布</h2><div class="sub">hub_jobs 全量</div><div class="chips" style="margin-bottom:0">${jobChips}</div></div>
+    <div class="card"><h2>书籍 / 视频状态</h2><div class="sub">books.book_status 与 hub_videos.status</div><div class="chips" style="margin-bottom:0">${bookChips || '<span class="muted small">暂无书籍</span>'} &nbsp; ${videoChips}</div></div>
+    <div class="card"><h2>最近扫描</h2><div class="sub">hub_scan_runs 最近 20 条</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Run</th><th>频道 mid</th><th>触发</th><th>状态</th><th>页数</th><th>看到</th><th>新增</th><th>开始</th></tr></thead><tbody>${runs}</tbody></table></div>
+    </div>
+    <div class="card"><h2>最近审计</h2><div class="sub">hub_audit_logs 最近 8 条 · <a href="javascript:void(0)" onclick="switchTab('audit')">查看全部</a></div>
+      ${auditTable(aud.items || [], true)}
+    </div>`;
+  renderNav();
+}
+
+/* ══════════════════════════ 审计 ══════════════════════════ */
+function auditTable(items, compact) {
+  if (!items || !items.length) return '<div class="empty">暂无审计记录</div>';
+  state.auditItems = state.auditItems || {};
+  const rows = items.map(a => {
+    state.auditItems[a.id] = a;
+    const d = a.detail || {};
+    const brief = Object.keys(d).length ? JSON.stringify(d) : '';
+    return `<tr>
+      <td class="muted small mono" style="white-space:nowrap">${fmtTimeShort(a.created_at)}</td>
+      <td>${esc(a.actor)}</td>
+      <td><span class="b b-blue">${esc(a.action)}</span></td>
+      <td class="mono small">${esc(a.entity_type || '')}${a.entity_id ? ':' + esc(a.entity_id) : ''}</td>
+      <td class="mono small">${esc(a.book_id || '')}</td>
+      <td class="small muted" style="max-width:${compact ? '320px' : '520px'}">${esc(trunc(brief, compact ? 90 : 160))}</td>
+      <td><button class="btn xs" onclick="showAudit(${a.id})">详情</button></td>
+    </tr>`;
+  }).join('');
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>book_id</th><th>detail</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function showAudit(id) {
+  const a = state.auditItems[id];
+  if (!a) return;
+  openModal(`审计 #${id} · ${esc(a.action)}`, `<div class="kv-row"><span class="k">时间</span><span>${fmtTime(a.created_at)}</span></div>
+    <div class="kv-row"><span class="k">操作者</span><span>${esc(a.actor)}</span></div>
+    <div class="kv-row"><span class="k">对象</span><span class="mono">${esc(a.entity_type || '')} ${esc(a.entity_id || '')}</span></div>
+    <div class="kv-row"><span class="k">book_id</span><span class="mono">${esc(a.book_id || '—')}</span></div>
+    <div class="kv-row"><span class="k">来源 IP</span><span class="mono">${esc(a.ip || '—')}</span></div>
+    <h4 style="margin:14px 0 6px;font-size:13px" class="muted">detail</h4>
+    <pre class="json">${esc(JSON.stringify(a.detail, null, 2))}</pre>`);
+}
+async function renderAudit(el) {
+  const r = await api('/audit?limit=200');
+  el.innerHTML = `<div class="card"><h2>审计日志</h2><div class="sub">hub_audit_logs 最近 ${(r.items || []).length} 条（配置修改只记录键名，不记录值）</div>${auditTable(r.items || [], false)}</div>`;
+}
+
+/* ══════════════════════════ 频道 ══════════════════════════ */
+async function renderChannels(el) {
+  const r = await api('/channels');
+  const items = r.items || [];
+  state.navCounts = Object.assign({}, state.navCounts, { channels: items.length });
+  const rows = items.map(ch => `<tr>
+      <td class="mono">${ch.mid}</td>
+      <td>${esc(ch.name || '—')}</td>
+      <td><a href="${esc(ch.space_url)}" target="_blank" rel="noreferrer">空间主页 ↗</a></td>
+      <td>${ch.video_total != null ? ch.video_total : '—'} <span class="muted small">（库内 ${ch.videos_now}）</span></td>
+      <td>${ch.enabled ? '<span class="b b-green">启用</span>' : '<span class="b">停用</span>'}</td>
+      <td>${ch.last_scan_at ? fmtTime(ch.last_scan_at) : '—'} ${ch.last_scan_status ? badge(ch.last_scan_status) : ''}
+        ${ch.last_scan_error ? `<div class="small" style="color:#e3b341;max-width:260px">${esc(trunc(ch.last_scan_error, 80))}</div>` : ''}</td>
+      <td>
+        <button class="btn xs primary" onclick="scanChannel(${ch.mid}, this)">立即扫描</button>
+        <button class="btn xs" onclick="gotoVideos(${ch.mid})">查看视频</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="7" class="empty">还没有频道，先在下方添加一个 B 站空间链接</td></tr>';
+  el.innerHTML = `
+    <div class="card"><h2>添加频道</h2><div class="sub">支持 <code>https://space.bilibili.com/&lt;mid&gt;</code> 链接或直接填 mid；添加后点「立即扫描」全量翻页获取投稿</div>
+      <form class="toolbar" onsubmit="addChannel(event)" style="margin-bottom:0">
+        <input type="text" id="ch-url" placeholder="https://space.bilibili.com/3546891172186632" style="min-width:360px">
+        <button class="btn primary" type="submit">添加频道</button>
+      </form></div>
+    <div class="card"><h2>频道列表</h2><div class="sub">共 ${items.length} 个频道</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>mid</th><th>名称</th><th>链接</th><th>投稿数</th><th>状态</th><th>最近扫描</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`;
+  renderNav();
+}
+function gotoVideos(mid) {
+  state.filters.videos = { status: '', q: '' };
+  state.pendingMid = mid;
+  switchTab('videos');
+}
+async function addChannel(ev) {
+  ev.preventDefault();
+  const url = ($('#ch-url').value || '').trim();
+  if (!url) return;
+  try {
+    const r = await api('/channels', { method: 'POST', body: { urls: [url] } });
+    const first = (r.results || [])[0] || {};
+    toast(first.created ? `已添加频道 mid=${first.mid}` : `频道 mid=${first.mid} 已存在`, first.created ? 'ok' : 'warn');
+    refresh(false);
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('添加失败：' + e.message, 'err'); }
+}
+async function scanChannel(mid, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '扫描中…'; }
+  try {
+    const r = await api(`/channels/${mid}/scan`, { method: 'POST', body: { trigger: 'manual' } });
+    if (r.status === 'success') {
+      toast(`扫描完成：空间共 ${r.channel_total} 个投稿，翻 ${r.pages_fetched} 页，看到 ${r.videos_seen}，新增 ${r.videos_new}`, 'ok');
+    } else {
+      toast(`扫描 ${r.status}：${r.error_code || ''} ${r.error_message || ''}`, 'err');
+    }
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') toast('扫描失败：' + e.message, 'err');
+  }
+  refresh(false);
+}
+
+/* ══════════════════════════ 视频 / 书籍 ══════════════════════════ */
+async function renderVideos(el) {
+  const f = state.filters.videos;
+  const limit = 50;
+  const qs = new URLSearchParams();
+  if (f.status) qs.set('status', f.status);
+  if (f.q) qs.set('q', f.q);
+  if (state.pendingMid) qs.set('mid', state.pendingMid);
+  qs.set('limit', limit);
+  qs.set('offset', state.pages.videos * limit);
+  const r = await api('/videos?' + qs.toString());
+  const items = r.items || [];
+  const total = Number(r.total || 0);
+
+  const rows = items.map(v => {
+    const totalCh = Number(v.total_chapters || v.chapter_count || 0);
+    const doneCh = Number(v.chapters_done || 0);
+    const pct = totalCh ? Math.round(doneCh / totalCh * 100) : 0;
+    return `<tr>
+      <td class="mono"><a href="javascript:void(0)" onclick="openVideoDetail('${esc(v.bvid)}')">${esc(v.bvid)}</a></td>
+      <td>${esc(v.book_name || v.title || '—')}
+        ${v.book_name && v.title && v.title !== v.book_name ? `<div class="small muted">${esc(trunc(v.title, 48))}</div>` : ''}
+        <div class="small muted">${esc(v.owner_name || '')} ${v.source ? '· ' + esc(v.source) : ''}</div></td>
+      <td>${v.page_count || '—'}</td>
+      <td>${totalCh ? `<div class="small">${doneCh}/${totalCh} <span class="muted">${pct}%</span></div><div class="progress"><i style="width:${pct}%"></i></div>` : '<span class="muted">—</span>'}</td>
+      <td>${badge(v.status)}${v.skip_reason ? `<div class="small muted">${esc(v.skip_reason)}</div>` : ''}</td>
+      <td>${v.book_status ? badge(v.book_status) : '<span class="muted">—</span>'}</td>
+      <td>${Number(v.jobs_active) ? `<span class="b b-blue">活跃 ${v.jobs_active}</span>` : ''} ${Number(v.jobs_dead) ? `<span class="b b-red">失败 ${v.jobs_dead}</span>` : ''} ${(!Number(v.jobs_active) && !Number(v.jobs_dead)) ? '<span class="muted">—</span>' : ''}</td>
+      <td class="small muted">${fmtTimeShort(v.updated_at || v.probed_at)}</td>
+      <td>
+        <button class="btn xs" onclick="openVideoDetail('${esc(v.bvid)}')">详情</button>
+        ${Number(v.jobs_dead) ? `<button class="btn xs ok" onclick="requeueVideo('${esc(v.bvid)}')">重排失败</button>` : ''}
+      </td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="9" class="empty">没有符合条件的视频</td></tr>';
+
+  const statusOpts = ['', 'queued', 'running', 'done', 'partial', 'failed', 'cancelled', 'skipped', 'discovered'];
+  el.innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <select id="v-status" onchange="applyVideoFilter()">
+          ${statusOpts.map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${s ? '状态：' + s : '全部状态'}</option>`).join('')}
+        </select>
+        <input type="text" id="v-q" placeholder="搜索 BV号 / 标题 / 书名" value="${esc(f.q)}" onkeydown="if(event.key==='Enter')applyVideoFilter()">
+        <button class="btn" onclick="applyVideoFilter()">查询</button>
+        ${state.pendingMid ? `<span class="chip">频道 mid=${state.pendingMid} <a href="javascript:void(0)" onclick="clearMidFilter()">×</a></span>` : ''}
+        <span class="grow"></span>
+        <button class="btn primary" onclick="openImportModal()">＋ 导入视频</button>
+      </div>
+      <div class="sub" style="margin-bottom:8px">共 ${total} 条 · 每页 ${limit} 条 · 点击 BV 号查看章节/任务/日志</div>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>BV 号</th><th>书名 / 标题</th><th>分P</th><th>章节完成</th><th>视频状态</th><th>书状态</th><th>任务</th><th>更新</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      ${pagerHtml('videos', total, limit)}
+    </div>`;
+}
+function pagerHtml(kind, total, limit) {
+  const page = state.pages[kind];
+  const maxPage = Math.max(0, Math.ceil(total / limit) - 1);
+  if (total <= limit && page === 0) return '';
+  return `<div class="pager">
+    <span>第 ${page + 1} / ${maxPage + 1} 页</span>
+    <button class="btn xs" ${page <= 0 ? 'disabled' : ''} onclick="pageMove('${kind}', -1)">上一页</button>
+    <button class="btn xs" ${page >= maxPage ? 'disabled' : ''} onclick="pageMove('${kind}', 1)">下一页</button></div>`;
+}
+function pageMove(kind, d) {
+  state.pages[kind] = Math.max(0, state.pages[kind] + d);
+  refresh(true);
+}
+function applyVideoFilter() {
+  state.filters.videos = { status: $('#v-status').value, q: ($('#v-q').value || '').trim() };
+  state.pages.videos = 0;
+  refresh(true);
+}
+function clearMidFilter() { state.pendingMid = null; state.pages.videos = 0; refresh(true); }
+
+function openImportModal() {
+  openModal('导入视频（建书 + 每 P 建任务）', `
+    <form class="form-modal" onsubmit="submitImport(event)">
+      <div class="field"><label>视频链接或 BV 号</label>
+        <input type="text" id="imp-url" placeholder="https://www.bilibili.com/video/BV1PdEY6SENA/ 或 BV1PdEY6SENA" autofocus></div>
+      <div class="row">
+        <div class="field"><label>优先级（数字越小越先跑，1~1000）</label>
+          <input type="number" id="imp-prio" value="100" min="1" max="1000"></div>
+        <div class="field"><label>&nbsp;</label>
+          <label class="check" style="padding-top:8px"><input type="checkbox" id="imp-force"> 已探测过也强制重新探测（force）</label></div>
+      </div>
+      <div class="cfg-hint" style="margin-bottom:14px">已探测过的视频提交时不会重复建书；仅对「未完成且无活跃任务」的章节补建任务。同一 BV 只会有一本书。</div>
+      <button class="btn primary" type="submit" id="imp-btn">提交导入</button>
+    </form>`);
+}
+async function submitImport(ev) {
+  ev.preventDefault();
+  const url = ($('#imp-url').value || '').trim();
+  if (!url) return;
+  const btn = $('#imp-btn');
+  btn.disabled = true; btn.textContent = '导入中…';
+  try {
+    const body = { url, priority: Number($('#imp-prio').value || 100), force: $('#imp-force').checked };
+    const r = await api('/videos/import', { method: 'POST', body });
+    if (r && r.ok === false) {
+      toast('导入失败：' + ((r.error || {}).message || '未知错误'), 'err');
+    } else {
+      toast(r.reused ? `已存在：复用书籍 ${r.book_id}，补建任务 ${r.jobs_created || 0} 个`
+                     : `导入成功：${r.book_id}，${r.page_count || 0} 个分P，新建任务 ${r.jobs_created || 0} 个`, 'ok');
+    }
+    closeModal();
+    refresh(false);
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') toast('导入失败：' + e.message, 'err');
+    btn.disabled = false; btn.textContent = '提交导入';
+  }
+}
+async function requeueVideo(bvid) {
+  if (!confirm(`把 ${bvid} 下所有 dead / failed / cancelled 任务重新排队？`)) return;
+  try {
+    const r = await api(`/videos/${encodeURIComponent(bvid)}/requeue`, { method: 'POST' });
+    toast(`已重排 ${(r.requeued || []).length} 个任务`, 'ok');
+    refresh(false);
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('重排失败：' + e.message, 'err'); }
+}
+
+/* ── 视频详情抽屉 ── */
+async function openVideoDetail(bvid) {
+  try {
+    const d = await api('/videos/' + encodeURIComponent(bvid));
+    state.detail = d;
+    state.detailTab = 'chapters';
+    const book = d.book || {}, video = d.video || {};
+    const title = `<span class="mono">${esc(bvid)}</span> · ${esc(book.book_name || video.title || '')}`;
+    openModal(title, '<div id="detail-body"></div>', { wide: true });
+    renderDetailBody();
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('加载详情失败：' + e.message, 'err'); }
+}
+function setDetailTab(t) {
+  state.detailTab = t;
+  renderDetailBody();
+}
+async function reloadDetail() {
+  if (!state.detail) return;
+  const bvid = (state.detail.video || {}).bvid;
+  try {
+    state.detail = await api('/videos/' + encodeURIComponent(bvid));
+    renderDetailBody();
+  } catch (e) { /* ignore */ }
+}
+function renderDetailBody() {
+  const d = state.detail;
+  if (!d) return;
+  const body = $('#detail-body');
+  if (!body) return;
+  const chs = d.chapters || [], jobs = d.jobs || [], logs = d.logs || [];
+  const tabs = `<div class="subtabs">
+    ${[['chapters', '章节', chs.length], ['jobs', '任务', jobs.length], ['logs', '最近日志', logs.length]].map(([id, name, n]) =>
+      `<button class="${state.detailTab === id ? 'active' : ''}" onclick="setDetailTab('${id}')">${name} <span class="muted">${n}</span></button>`).join('')}
+  </div>`;
+  let pane = '';
+  if (state.detailTab === 'chapters') {
+    const rows = chs.map(c => `<tr>
+      <td class="mono">${esc(c.chapter_id)}</td>
+      <td>${esc(c.chapter_name || '')}${c.error_message ? `<div class="small" style="color:#e3b341">${esc(trunc(c.error_message, 90))}</div>` : ''}</td>
+      <td>P${esc(c.page)}${Number(c.seg_no) > 1 ? ' / 段' + esc(c.seg_no) : ''}</td>
+      <td>${upBadge(c.upload_status, c.hf_status)}${c.stage ? `<div class="small muted">stage: ${esc(c.stage)}</div>` : ''}</td>
+      <td>${fmtDur(c.duration_seconds)}</td>
+      <td>${c.size_bytes ? fmtBytes(c.size_bytes) : '—'}</td>
+      <td class="small">${c.telegram_message_id ? `<span class="mono">msg ${esc(c.telegram_message_id)}</span><div class="muted">bot ${esc(c.telegram_bot_id || '')}</div>` : '<span class="muted">—</span>'}</td>
+      <td class="small">${c.hf_url ? `<a href="${esc(c.hf_url)}" target="_blank" rel="noreferrer">打开 HF ↗</a>` : '<span class="muted">—</span>'}${c.content_sha256 ? `<div class="muted mono">${esc(String(c.content_sha256).slice(0, 10))}…</div>` : ''}</td>
+      <td class="small">${c.audio_url ? `<audio preload="none" controls src="${esc(c.audio_url)}" style="height:26px;max-width:190px"></audio>` : ''}</td>
+    </tr>`).join('') || '<tr><td colspan="9" class="empty">暂无章节</td></tr>';
+    pane = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>章节号</th><th>章节名</th><th>分P</th><th>上传状态</th><th>时长</th><th>大小</th><th>TG</th><th>HF</th><th>试听</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  } else if (state.detailTab === 'jobs') {
+    pane = jobTable(jobs, true);
+  } else {
+    pane = logsList(logs);
+  }
+  body.innerHTML = tabs + pane;
+}
+
+function jobTable(jobs, inDetail) {
+  if (!jobs || !jobs.length) return '<div class="empty">暂无任务</div>';
+  const rows = jobs.map(j => {
+    const active = ['queued', 'leased', 'running'].includes(j.status);
+    const retryable = ['dead', 'failed', 'cancelled'].includes(j.status);
+    const err = j.error_code ? `<span class="b b-red">${esc(j.error_code)}</span>${j.error_message ? `<div class="small muted">${esc(trunc(j.error_message, inDetail ? 70 : 46))}</div>` : ''}` : '<span class="muted">—</span>';
+    return `<tr>
+      <td class="mono">#${j.job_id}</td>
+      <td class="mono small">${esc(j.book_id)}<div class="muted">章节 ${esc(j.chapter_id)}</div></td>
+      ${inDetail ? '' : `<td class="mono small">${esc(j.bvid)}</td>`}
+      <td>${badge(j.status)}</td>
+      <td>${j.attempt}/${j.max_attempts}</td>
+      <td class="mono small">${esc(j.worker_id || '—')}</td>
+      <td>${err}</td>
+      <td class="small muted">${j.next_run_at && active ? '下次 ' + fmtTimeShort(j.next_run_at) + '<br>' : ''}${fmtTimeShort(j.updated_at || j.created_at)}</td>
+      <td style="white-space:nowrap">
+        <button class="btn xs" onclick="showJobLogs(${j.job_id})">日志</button>
+        ${retryable ? `<button class="btn xs ok" onclick="jobAction('retry', ${j.job_id}, ${inDetail ? 'true' : 'false'})">重试</button>` : ''}
+        ${active ? `<button class="btn xs danger" onclick="jobAction('cancel', ${j.job_id}, ${inDetail ? 'true' : 'false'})">取消</button>` : ''}
+      </td>
+    </tr>`;
+  }).join('');
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Job</th><th>书 / 章节</th>${inDetail ? '' : '<th>BV</th>'}<th>状态</th><th>尝试</th><th>Worker</th><th>错误</th><th>时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function logsList(logs) {
+  if (!logs || !logs.length) return '<div class="empty">暂无日志</div>';
+  const lvColor = { ERROR: 'b-red', WARN: 'b-amber', INFO: 'b-blue', DEBUG: 'b-dim' };
+  return `<div>${logs.map(l => `<div class="log-line">
+      <span class="t">${fmtTime(l.created_at)}</span>
+      <span><span class="b ${lvColor[String(l.level || '').toUpperCase()] || ''}">${esc(l.level || 'INFO')}</span></span>
+      <span class="muted">${esc(l.stage || '—')}${l.attempt != null ? ' a' + esc(l.attempt) : ''}</span>
+      <span class="m">${esc(l.message || '')}${l.worker_id ? `<span class="muted small"> — ${esc(l.worker_id)}</span>` : ''}</span>
+    </div>`).join('')}</div>`;
+}
+async function showJobLogs(jobId) {
+  try {
+    const r = await api(`/jobs/${jobId}/logs?limit=300`);
+    openModal(`任务 #${jobId} 日志 <span class="muted small">（最新在上，最多 300 条）</span>`, `<div id="joblog-body">${logsList(r.items || [])}</div>`, { wide: true });
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('加载日志失败：' + e.message, 'err'); }
+}
+async function jobAction(action, jobId, inDetail) {
+  if (action === 'cancel' && !confirm(`确认取消任务 #${jobId}？正在运行的 Worker 会在下次心跳/回报时放弃该任务。`)) return;
+  try {
+    const r = await api(`/jobs/${jobId}/${action}`, { method: 'POST' });
+    if (action === 'retry') toast(`任务 #${jobId} 已重新排队（attempt 归零）`, 'ok');
+    else toast(`任务 #${jobId} 已取消`, 'ok');
+    if (inDetail === true || inDetail === 'true') await reloadDetail(); else refresh(false);
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast((action === 'retry' ? '重试' : '取消失败') + '：' + e.message, 'err'); }
+}
+
+/* ══════════════════════════ 任务队列 ══════════════════════════ */
+async function renderJobs(el) {
+  const f = state.filters.jobs;
+  const limit = 100;
+  const qs = new URLSearchParams();
+  if (f.status) qs.set('status', f.status);
+  if (f.q) qs.set('q', f.q);
+  qs.set('limit', limit);
+  qs.set('offset', state.pages.jobs * limit);
+  const r = await api('/jobs?' + qs.toString());
+  const items = r.items || [];
+  const total = Number(r.total || 0);
+  const statusOpts = ['', 'queued', 'leased', 'running', 'done', 'dead', 'failed', 'cancelled'];
+  el.innerHTML = `
+    <div class="card">
+      <div class="toolbar">
+        <select id="j-status" onchange="applyJobFilter()">
+          ${statusOpts.map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${s ? '状态：' + s : '全部状态'}</option>`).join('')}
+        </select>
+        <input type="text" id="j-q" placeholder="搜索 BV号 / 书ID / 章节号 / Worker" value="${esc(f.q)}" onkeydown="if(event.key==='Enter')applyJobFilter()" style="min-width:260px">
+        <button class="btn" onclick="applyJobFilter()">查询</button>
+        <span class="grow"></span>
+        <span class="muted small">共 ${total} 个任务（最新在前）</span>
+      </div>
+      ${jobTable(items, false)}
+      ${pagerHtml('jobs', total, limit)}
+    </div>`;
+}
+function applyJobFilter() {
+  state.filters.jobs = { status: $('#j-status').value, q: ($('#j-q').value || '').trim() };
+  state.pages.jobs = 0;
+  refresh(true);
+}
+
+/* ══════════════════════════ Worker ══════════════════════════ */
+async function renderWorkers(el) {
+  const r = await api('/workers');
+  const items = r.items || [];
+  const rows = items.map(w => {
+    const locked = ['disabled', 'revoked'].includes(w.status);
+    return `<tr>
+      <td class="mono small">${esc(w.worker_id)}</td>
+      <td>${esc(w.display_name || '—')}</td>
+      <td>${badge(w.status)}</td>
+      <td>${esc(w.runtime || '—')} <span class="muted small">${esc(w.version || '')}</span></td>
+      <td>${w.slots}</td>
+      <td>${w.active_jobs || 0} / ${w.success_jobs || 0} / ${w.failed_jobs || 0}</td>
+      <td class="small muted">${w.last_seen_at ? fmtTime(w.last_seen_at) : '—'}</td>
+      <td>${locked ? `<button class="btn xs ok" onclick="workerAction('enable', '${esc(w.worker_id)}')">启用</button>`
+                    : `<button class="btn xs danger" onclick="workerAction('disable', '${esc(w.worker_id)}')">禁用</button>`}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="empty">还没有 Worker 注册</td></tr>';
+  el.innerHTML = `<div class="card"><h2>Worker 列表</h2>
+    <div class="sub">列：活跃任务 / 累计成功 / 累计失败；禁用后该 Worker 的令牌立即返回 401，可随时重新启用</div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worker ID</th><th>名称</th><th>状态</th><th>运行时</th><th>槽位</th><th>活跃/成功/失败</th><th>最近心跳</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+}
+async function workerAction(action, wid) {
+  const ok = confirm(action === 'disable'
+    ? `确认禁用 Worker ${wid}？其令牌会立即失效（可在此页重新启用）。`
+    : `确认重新启用 Worker ${wid}？`);
+  if (!ok) return;
+  try {
+    await api(`/workers/${encodeURIComponent(wid)}/${action}`, { method: 'POST' });
+    toast(action === 'disable' ? `Worker ${wid} 已禁用` : `Worker ${wid} 已启用`, 'ok');
+    refresh(false);
+  } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('操作失败：' + e.message, 'err'); }
+}
+
+/* ══════════════════════════ 配置中心 ══════════════════════════ */
+async function renderConfig(el) {
+  const cfg = await api('/config');
+  state.cfg = cfg;
+  state.cfgDirty = {};
+  const groupsHtml = (cfg.groups || []).map(g => {
+    const items = (g.items || []).map(it => cfgItemHtml(it)).join('');
+    return `<div class="card">
+      <h2>${esc(g.title)}</h2><div class="sub">${esc(g.note || '')}</div>
+      ${items}
+    </div>`;
+  }).join('');
+  const ro = (cfg.readonly || []).map(x => `<div class="kv-row">
+      <span class="k">${esc(x.label)} <span class="mono small">${esc(x.key)}</span></span>
+      <span class="mono small">${x.is_set === true ? esc(x.hint || '已设置') : (x.is_set === false ? esc(x.hint || '未设置') : esc(x.value))}</span>
+    </div>`).join('');
+  el.innerHTML = `
+    <div class="card">
+      <div class="cfg-banner">
+        <span>配置文件：<code class="mono">${esc(cfg.env_file)}</code>${cfg.env_file_exists ? '' : ' <span class="b b-amber">不存在，保存时创建</span>'}</span>
+        <span class="muted small">${esc(cfg.worker_restart_hint || '')}</span>
+      </div>
+    </div>
+    ${groupsHtml}
+    <div class="card"><h2>只读信息</h2><div class="sub">涉及启动期参数与密钥，需手工编辑 .env.local 并重启 Hub 生效</div>${ro}</div>
+    <div class="savebar">
+      <span class="grow" id="cfg-dirty-tip">未修改任何配置</span>
+      <button class="btn" onclick="discardConfig()">放弃更改</button>
+      <button class="btn primary" id="cfg-save" onclick="saveConfig()" disabled>保存并生效</button>
+    </div>`;
+}
+function cfgItemHtml(it) {
+  const id = 'cfg-' + it.key;
+  const scope = it.scope === 'worker'
+    ? '<span class="chip chip-warn">Hub 立即生效 · Worker 需重启/重新拉取</span>'
+    : '<span class="chip chip-ok">立即生效</span>';
+  let ctl = '';
+  if (it.type === 'bool') {
+    ctl = `<label class="switch"><input type="checkbox" id="${id}" data-cfgkey="${it.key}" data-kind="bool" ${it.value ? 'checked' : ''}><span></span></label>`;
+  } else if (it.type === 'secret' && it.multiline) {
+    ctl = `<textarea id="${id}" rows="3" data-cfgkey="${it.key}" data-kind="secret" placeholder="${esc(it.placeholder || '留空表示不修改')}"></textarea>
+           <div class="cfg-hint">当前：${esc(it.hint || (it.is_set ? '已设置' : '未设置'))}${it.is_set ? '；留空表示不修改，填 <code>-</code> 清空' : ''}</div>`;
+  } else if (it.type === 'secret') {
+    ctl = `<input type="password" id="${id}" data-cfgkey="${it.key}" data-kind="secret" autocomplete="new-password"
+             placeholder="${esc(it.is_set ? '已设置，留空表示不修改' : '未设置')}">
+           <div class="cfg-hint">当前：${esc(it.hint || (it.is_set ? '已设置' : '未设置'))}${it.is_set ? '；留空表示不修改，填 <code>-</code> 清空' : ''}</div>`;
+  } else if (it.type === 'int' || it.type === 'float') {
+    ctl = `<input type="number" id="${id}" data-cfgkey="${it.key}" data-kind="num" value="${esc(it.value)}"
+             ${it.min != null ? 'min="' + it.min + '"' : ''} ${it.max != null ? 'max="' + it.max + '"' : ''} step="${it.type === 'float' ? '0.1' : '1'}">
+           <div class="cfg-hint">${it.min != null || it.max != null ? `范围 ${it.min != null ? it.min : '-∞'} ~ ${it.max != null ? it.max : '+∞'}` : ''}</div>`;
+  } else {
+    ctl = `<input type="text" id="${id}" data-cfgkey="${it.key}" data-kind="str" value="${esc(it.value)}" placeholder="${esc(it.placeholder || '')}">`;
+  }
+  return `<div class="cfg-item" id="row-${it.key}" data-row="${it.key}">
+    <div class="cfg-label">${esc(it.label)}
+      <span class="key">${esc(it.key)}${it.default !== undefined && it.default !== '' && it.type !== 'secret' ? ' · 默认 ' + esc(it.default) : ''}</span>
+    </div>
+    <div class="cfg-ctl">${ctl}
+      <div>${scope} ${it.help ? `<span class="cfg-hint">${esc(it.help)}</span>` : ''}</div>
+    </div>
+  </div>`;
+}
+function markDirty(el) {
+  const key = el.dataset.cfgkey, kind = el.dataset.kind;
+  let val;
+  if (kind === 'bool') val = !!el.checked;
+  else {
+    val = el.value == null ? '' : String(el.value);
+    if (kind === 'secret' && val.trim() === '') val = undefined;
+  }
+  if (val === undefined) delete state.cfgDirty[key];
+  else state.cfgDirty[key] = val;
+  const row = document.getElementById('row-' + key);
+  if (row) row.classList.toggle('dirty', Object.prototype.hasOwnProperty.call(state.cfgDirty, key));
+  updateCfgBar();
+}
+function updateCfgBar() {
+  const n = Object.keys(state.cfgDirty).length;
+  const tip = $('#cfg-dirty-tip'), btn = $('#cfg-save');
+  if (!tip || !btn) return;
+  tip.textContent = n ? `已修改 ${n} 项：${Object.keys(state.cfgDirty).join('、')}` : '未修改任何配置';
+  btn.disabled = n === 0;
+  btn.textContent = n ? `保存并生效（${n}）` : '保存并生效';
+}
+function discardConfig() {
+  state.cfgDirty = {};
+  refresh(true);
+}
+async function saveConfig() {
+  const values = Object.assign({}, state.cfgDirty);
+  const keys = Object.keys(values);
+  if (!keys.length) return;
+  const btn = $('#cfg-save');
+  btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    const r = await api('/config', { method: 'POST', body: { values } });
+    if (!r.updated || !r.updated.length) {
+      toast(r.message || '没有需要保存的改动', 'warn');
+    } else {
+      let msg = `已保存 ${r.updated.length} 项（${r.updated.join('、')}），Hub 已生效`;
+      if (r.pending_worker && r.pending_worker.length) msg += `；其中 ${r.pending_worker.length} 项同时下发给 Worker：已运行的本地 Worker 重启后生效`;
+      toast(msg, 'ok');
+    }
+    await renderConfig($('#content'));
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') toast('保存失败：' + e.message, 'err');
+    updateCfgBar();
+  }
+}
+
+/* ══════════════════════════ 启动 ══════════════════════════ */
+document.addEventListener('input', e => { const el = e.target.closest && e.target.closest('[data-cfgkey]'); if (el) markDirty(el); });
+document.addEventListener('change', e => { const el = e.target.closest && e.target.closest('[data-cfgkey]'); if (el) markDirty(el); });
+
+function startApp() {
+  renderNav();
+  refresh(true);
+  setInterval(() => {
+    if (!state.auto || document.hidden || state.busy || state.modalOpen) return;
+    if (state.tab === 'config') return;
+    refresh(false);
+  }, 5000);
+}
+$('#auto-refresh').addEventListener('change', e => { state.auto = !!e.target.checked; });
+
+(async function init() {
+  if (state.key) {
+    try {
+      await api('/stats');
+      $('#login').hidden = true;
+      $('#app').hidden = false;
+      startApp();
+      return;
+    } catch (e) { /* fallthrough to login */ }
+  }
+  showLogin('');
+})();
+</script>
+</body>
+</html>

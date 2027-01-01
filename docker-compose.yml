@@ -1,0 +1,50 @@
+# 阶段一本地开发编排（dev）：独立 PG 16 + Hub（热重载）
+# 说明：线上/阶段一实测也可直接用远端 PG（见 .env.local 的 HUB_DSN）；本文件仅提供一台机器自足的本地栈。
+# 用法：docker compose -f docker-compose.yml up -d
+#   - Hub 监听 127.0.0.1:8000（仅本机），迁移在应用启动时由 hub.db.init_db() 自动执行
+#   - 凭据通过环境变量注入；不要把 .env.local 提交进仓库
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bili_hub_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${HUB_DB_USER:-hub_app}
+      POSTGRES_PASSWORD: ${HUB_DB_PASSWORD:-hub_app_local_2027}
+      POSTGRES_DB: ${HUB_DB_NAME:-bili_hub}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${HUB_DB_USER:-hub_app} -d ${HUB_DB_NAME:-bili_hub}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  hub:
+    image: python:3.12-slim
+    container_name: bili_hub_api
+    restart: unless-stopped
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env.local
+    environment:
+      # 覆盖 .env.local 里的远端 DSN，让容器内指向 compose 的 postgres
+      HUB_DSN: postgresql://${HUB_DB_USER:-hub_app}:${HUB_DB_PASSWORD:-hub_app_local_2027}@postgres:5432/${HUB_DB_NAME:-bili_hub}
+      HUB_HOST: 0.0.0.0
+      HUB_PORT: "8000"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - .:/app
+    command: >
+      sh -c "pip install --no-cache-dir -q -r requirements.txt &&
+             python -u -m hub"
+
+volumes:
+  pgdata:

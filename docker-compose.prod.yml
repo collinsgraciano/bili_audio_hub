@@ -1,0 +1,73 @@
+# ═══════════════════════════════════════════════════════════════
+# bili_audio_hub 生产部署编排（单机 VPS：postgres + hub）
+# 用法（由 scripts/deploy/git-server-deploy.sh 调用）：
+#   docker compose --env-file config/.env.local -f docker-compose.prod.yml up -d --build
+# 说明：
+#   - Hub 的配置来自容器内 /config/.env.local（宿主 ./config/.env.local，rw 挂载，
+#     管理台「配置中心」会写回该文件，重建容器不丢）
+#   - postgres 不对公网暴露端口，仅 compose 网络内可达
+#   - 数据库迁移在 Hub 启动时由 hub.db.init_db() 自动执行（migrations/*.sql）
+# ═══════════════════════════════════════════════════════════════
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bili_hub_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${HUB_DB_USER:-hub_app}
+      POSTGRES_PASSWORD: ${HUB_DB_PASSWORD:?请在 config/.env.local 设置 HUB_DB_PASSWORD}
+      POSTGRES_DB: ${HUB_DB_NAME:-bili_hub}
+    # 小内存机器（1C/1G）保守参数
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=2MB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${HUB_DB_USER:-hub_app} -d ${HUB_DB_NAME:-bili_hub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  hub:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.hub
+    container_name: bili_hub_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # 配置中心读写的运行时配置文件（宿主 ./config 目录 rw 挂载到 /config）
+      HUB_ENV_FILE: /config/.env.local
+      HUB_HOST: 0.0.0.0
+      HUB_PORT: "8000"
+    volumes:
+      - ./config:/config
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:

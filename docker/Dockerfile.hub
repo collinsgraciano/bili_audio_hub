@@ -1,0 +1,28 @@
+# docker/Dockerfile.hub
+# bili_audio_hub 生产镜像：仅 Hub（FastAPI + 调度 + 管理台静态页），不含 Worker 运行时（ffmpeg/DF 在 Colab/Worker 侧）
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# 依赖单独一层：只改源码不触发重装
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 应用代码（hub 包 + 共用的 B 站客户端 hub_worker.bili_api + 启动时执行的迁移 SQL）
+COPY hub/ /app/hub/
+COPY hub_worker/ /app/hub_worker/
+COPY migrations/ /app/migrations/
+COPY scripts/ /app/scripts/
+
+RUN mkdir -p /config
+
+EXPOSE 8000
+
+# HUB_ENV_FILE（默认 /config/.env.local）由 compose 注入；管理台配置中心会写回该文件
+CMD ["python", "-u", "-m", "hub"]
