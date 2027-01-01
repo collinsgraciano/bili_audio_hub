@@ -17,6 +17,7 @@
 | `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（Secrets、参数、更新重启、多会话并行、排查） |
 | `docs/BILI_RISK_TROUBLESHOOTING.md` | B 站风控（`BILI_RISK` / HTTP 412 / `-352`）排查手册 |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
+| `scripts/db_backup.sh` | `bili_hub` 备份脚本（在生产 VPS 上对本机容器 `bili_hub_pg` 执行 `pg_dump -Fc` 到 `/root/backups/bili_hub/`，默认保留 14 份；与 yt 项目备份同款风格） |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
 
@@ -111,7 +112,7 @@ cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
 - 智能构建：`requirements.txt`、`docker/Dockerfile.hub`+`docker-compose.prod.yml`、`hub/`+`hub_worker/`+`migrations/`+`scripts/` 任一 hash 变化才 `build`，否则仅 `down/up` 重启（`.cache_*`）。
 - 小内存机器（1C/1G）参数：postgres `shared_buffers=32MB / max_connections=40 / work_mem=2MB`；Hub 镜像 `MALLOC_ARENA_MAX=2`。实测占用：`bili_hub_api` ≈ 39MB、`bili_hub_pg` ≈ 41MB。
 - 日志：`docker logs --tail 100 bili_hub_api`（json-file 10m×3 轮转）。
-- 数据库：`docker exec -it bili_hub_pg psql -U hub_app -d bili_hub`；备份 `docker exec bili_hub_pg pg_dump -U hub_app -d bili_hub -Fc > /root/bili_hub_$(date +%Y%m%d).dump`。
+- 数据库：`docker exec -it bili_hub_pg psql -U hub_app -d bili_hub`；备份 `bash scripts/db_backup.sh`（本地容器 `bili_hub_pg` → `/root/backups/bili_hub/bili_hub_<时间>.dump`）或 `docker exec bili_hub_pg pg_dump -U hub_app -d bili_hub -Fc > /root/bili_hub_$(date +%Y%m%d).dump`。
 
 ### 3.3 Colab Worker（阶段二，见 `docs/COLAB_GUIDE.md`）
 

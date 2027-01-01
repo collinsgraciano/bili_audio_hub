@@ -15,6 +15,7 @@
 | `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | Colab 笔记本生成器与生成物（每次运行强制从 GitHub 拉最新代码，纯 Python 单元） |
 | `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（postgres + hub）、服务器配置模板 |
 | `scripts/deploy/git-server-deploy.sh` | 服务器端一键部署（`git pull` → 检查/生成 `config/.env.local` → 智能构建 → 重启 → 健康检查） |
+| `scripts/db_backup.sh` | `bili_hub` 备份脚本（在生产 VPS 上对本机 PG 容器执行 `pg_dump -Fc`，默认保留 14 份） |
 | `tests/`、`scripts/accept_phase1.py` | 76 个 pytest 用例 + F1~F5/F8 验收脚本 |
 
 ## 生产部署（VPS Docker）
