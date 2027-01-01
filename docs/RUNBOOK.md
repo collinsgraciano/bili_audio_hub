@@ -15,6 +15,7 @@
 | `tests/` | pytest 全量（76 用例）：扫描翻页、去重幂等、并发认领、租约回收、回报 fencing、聚合、切片、音频处理、API 鉴权、管理台与配置中心、B 站 412 指纹重试、App 投稿接口回退、Colab 生成器（结构/编译/无密钥/CLI） |
 | `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | 阶段二 Colab 笔记本生成器与生成物（每次运行 `git fetch + reset --hard` 拉 GitHub 最新代码；校验无明文密钥） |
 | `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（Secrets、参数、更新重启、多会话并行、排查） |
+| `docs/BILI_RISK_TROUBLESHOOTING.md` | B 站风控（`BILI_RISK` / HTTP 412 / `-352`）排查手册 |
 | `scripts/accept_phase1.py` | 阶段一验收脚本（F1~F5 + F8），输出 `var/accept_phase1_report.json` |
 | `scripts/run_hub.sh` / `run_worker.sh` | 加载 `.env.local` 后启动 Hub / Worker |
 | `var/` | 运行时产物（日志、`worker_audit/job_*.json` 阶段审计、`worker_tmp/` 临时目录），已在 `.gitignore` |
@@ -151,6 +152,8 @@ python scripts/accept_phase1.py --hub http://127.0.0.1:8000 --offline  # 离线�
 - 每本书 1 个 `book_id = bili_<BV>`；每 P 1 章 `chapter_id = str((page-1)*1000+seg_no)`；单段超 45MB 或 90min 自动切片（每段 3600s，章名加 `（第N段）`）。
 
 ## 6. 故障处理
+
+> 频道扫描 / 下载遇到 B 站风控（`BILI_RISK`、HTTP 412、`-352`）的完整排查流程、容器内探测脚本、处置阶梯与配置速查，见 **`docs/BILI_RISK_TROUBLESHOOTING.md`**。
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |

@@ -9,6 +9,7 @@
 | `PLAN.md` | 实施方案 v1（流程 / 命名规则 / 表结构 / 去重幂等 / 状态流转 / 失败重试 / 权限安全 / 兼容迁移 / 验收 / 三阶段） |
 | `docs/RUNBOOK.md` | 部署、启动、故障处理、Token 轮换、续跑演练、备份回滚 |
 | `docs/COLAB_GUIDE.md` | Colab Worker 使用指南（打开笔记本、Secrets、更新重启、代理、并行会话、排查） |
+| `docs/BILI_RISK_TROUBLESHOOTING.md` | B 站风控（`BILI_RISK` / HTTP 412 / `-352`）排查手册：错误码对照、调用链与自动回退、排查步骤、处置阶梯、配置速查 |
 | `hub/`、`hub_worker/`、`migrations/` | 阶段一实现（Hub 服务 + Worker + 迁移 SQL） |
 | `hub/web/admin.html` | 管理台单文件前端（暗色 UI，无外部依赖）：总览 / 频道 / 视频书籍 / 任务队列 / Worker / 配置中心 / 审计日志 |
 | `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | Colab 笔记本生成器与生成物（每次运行强制从 GitHub 拉最新代码，纯 Python 单元） |
