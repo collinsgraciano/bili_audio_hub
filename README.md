@@ -13,8 +13,9 @@
 | `hub/`、`hub_worker/`、`migrations/` | 阶段一实现（Hub 服务 + Worker + 迁移 SQL） |
 | `hub/web/admin.html` | 管理台单文件前端（暗色 UI，无外部依赖）：总览 / 频道 / 视频书籍 / 任务队列 / Worker / 配置中心 / 审计日志 |
 | `scripts/gen_colab.py`、`colab/hub_worker_colab.ipynb` | Colab 笔记本生成器与生成物（每次运行强制从 GitHub 拉最新代码，纯 Python 单元） |
-| `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（postgres + hub）、服务器配置模板 |
+| `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（仅 hub 容器；数据库为共享 PG 实例上的独立库 `bili_hub`）、服务器配置模板 |
 | `scripts/deploy/git-server-deploy.sh` | 服务器端一键部署（`git pull` → 检查/生成 `config/.env.local` → 智能构建 → 重启 → 健康检查） |
+| `scripts/db_backup.sh` | `bili_hub` 备份脚本（在共享 PG 主机 `202.93.4.34` 上执行；`pg_dump -Fc`，默认保留 14 份） |
 | `tests/`、`scripts/accept_phase1.py` | 76 个 pytest 用例 + F1~F5/F8 验收脚本 |
 
 ## 生产部署（VPS Docker）
@@ -25,14 +26,15 @@
 # 服务器上（首次）
 git clone https://github.com/collinsgraciano/bili_audio_hub.git /root/bili_audio_hub
 cd /root/bili_audio_hub
-cp config/.env.example config/.env.local   # 填 HUB_DB_PASSWORD/HUB_DSN/HUB_ADMIN_KEY/HUB_WORKER_BOOTSTRAP_KEY 及 TG/HF
-bash scripts/deploy/git-server-deploy.sh   # 首次未建 config/.env.local 时会自动生成随机密钥
+cp config/.env.example config/.env.local   # 填 HUB_DSN（共享 PG 202.93.4.34:5432 上的 bili_hub）/HUB_ADMIN_KEY/HUB_WORKER_BOOTSTRAP_KEY 及 TG/HF
+bash scripts/deploy/git-server-deploy.sh   # 首次未建 config/.env.local 时会生成随机密钥；HUB_DSN 缺失会报错退出
 
 # 日常更新：本地 git push 后，在服务器上
 cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
 ```
 
-- 编排：`postgres`（16-alpine，仅 compose 网络内可达，不暴露公网端口）+ `hub`（8000 端口）。
+- 编排：仅 `hub`（8000 端口）；本机不再起 postgres 容器。
+- 数据库（2027-01-01 起）：**与当前项目 `yt_aduio_book_one_to_all_v2` 共用同一 PostgreSQL 实例**（`202.93.4.34:5432`，容器 `audiobook_postgres`）里的独立库 `bili_hub`（角色 `hub_app`，与 `audiobook` 库物理隔离在不同 database），备份/恢复/巡检/阶段三同步同机同实例；备份 `bash scripts/db_backup.sh`（在 `202.93.4.34` 上）。
 - 配置：宿主 `./config/.env.local` 挂到容器 `/config/.env.local`（`HUB_ENV_FILE`），管理台配置中心写回的就是这个文件，重建容器不丢。
 - 数据库迁移在 Hub 启动时自动执行；`hub` 容器健康检查打 `/health`。
 
@@ -62,7 +64,7 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 一句话架构
 
-- **Hub 机器（新 VPS）**：管理端 + Worker API + 独立库 `bili_hub` + 调度（频道全量扫描、探测、看门狗、聚合、阶段三同步）。只存元数据与指针（TG `file_id`、HF 外链），**不存音频**。
+- **Hub 机器（新 VPS `117.55.234.219`）**：管理端 + Worker API + 调度（频道全量扫描、探测、看门狗、聚合、阶段三同步）；数据存共享 PG 实例 `202.93.4.34:5432` 的独立库 `bili_hub`（与当前项目 `audiobook` 同实例不同库）。只存元数据与指针（TG `file_id`、HF 外链），**不存音频**。
 - **Colab 实例 × N**：`hub_worker` 主动 HTTPS 拉任务 → 只下音频 → DeepFilter → （超限时）切片 → 先传 HF 再传 TG → 回报指针 → 清理临时文件。
 - **当前项目**：阶段一/二零改动；阶段三执行 `migrations/008_bilibili_hub_sync.sql` 后接收已完成书籍。
 
@@ -74,4 +76,4 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 状态
 
-- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6。
+- 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6；数据库已改为与当前项目共用 `202.93.4.34:5432` 实例的独立库 `bili_hub`（生产 2 频道 / 231 条视频已迁入，`hub_app` 口令已轮换，VPS 不再跑本地 postgres 容器）。

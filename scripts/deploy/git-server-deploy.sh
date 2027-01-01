@@ -56,19 +56,28 @@ if [ ! -f "$ENV_FILE" ]; then
     mkdir -p config
     cp config/.env.example "$ENV_FILE"
     rand_hex() { python3 -c "import secrets;print(secrets.token_hex($1))"; }
-    DB_PW=$(rand_hex 16)
     ADMIN_KEY=$(rand_hex 16)
     BOOT_KEY=$(rand_hex 16)
-    sed -i "s|^HUB_DB_PASSWORD=.*|HUB_DB_PASSWORD=${DB_PW}|" "$ENV_FILE"
-    sed -i "s|^HUB_DSN=.*|HUB_DSN=postgresql://hub_app:${DB_PW}@postgres:5432/bili_hub|" "$ENV_FILE"
     sed -i "s|^HUB_ADMIN_KEY=.*|HUB_ADMIN_KEY=${ADMIN_KEY}|" "$ENV_FILE"
     sed -i "s|^HUB_WORKER_BOOTSTRAP_KEY=.*|HUB_WORKER_BOOTSTRAP_KEY=${BOOT_KEY}|" "$ENV_FILE"
-    echo "  > 已生成 ${ENV_FILE}（随机数据库口令 / 管理密钥 / 引导密钥）"
-    echo "  > 请按需在文件中补填 TG_CHAT_ID / TG_BOT_TOKENS / HF_AUDIO_TOKEN（也可稍后在管理台配置中心填写）"
+    if [ -n "${HUB_DSN:-}" ]; then
+        sed -i "s|^HUB_DSN=.*|HUB_DSN=${HUB_DSN}|" "$ENV_FILE"
+    fi
+    echo "  > 已生成 ${ENV_FILE}（随机管理密钥 / 引导密钥）"
+    echo "  > 请补填 HUB_DSN（共享 PG 实例 202.93.4.34:5432 上的独立库 bili_hub）及 TG/HF 配置（也可稍后在管理台配置中心填写）"
 else
     echo "  ${ENV_FILE} 已存在"
 fi
 chmod 600 "$ENV_FILE" 2>/dev/null || true
+
+# 数据库连接串校验：本机不再起 postgres 容器，HUB_DSN 必须指向共享 PG 实例上的 bili_hub
+HUB_DSN_VAL=$(grep -E '^HUB_DSN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)
+if [ -z "${HUB_DSN_VAL}" ] || echo "${HUB_DSN_VAL}" | grep -q 'change_me'; then
+    echo "  [x] ${ENV_FILE} 的 HUB_DSN 未填写（需指向共享 PG 实例上的 bili_hub 库）"
+    echo "      示例：HUB_DSN=\"postgresql://hub_app:<口令>@202.93.4.34:5432/bili_hub\" bash scripts/deploy/git-server-deploy.sh"
+    exit 1
+fi
+echo "  > 数据库: $(echo "${HUB_DSN_VAL}" | sed -E 's#(://[^:]+:)[^@]+@#\1***@#')"
 echo ""
 
 # ─── 3. 智能构建与重启 ───
@@ -110,7 +119,8 @@ else
 fi
 
 echo "  重启服务..."
-# 先 down 再 up：避免容器重建时同名冲突；down 不带 -v，pgdata 命名卷数据保留
+# 先 down 再 up：避免容器重建时同名冲突；--remove-orphans 会移除旧版编排里的本地 postgres 容器（bili_hub_pg），
+# down 不带 -v：旧本地卷（迁移前的生产库）保留作回滚用，确认稳定后可手工 docker volume rm
 $DC --env-file "$ENV_FILE" -f "$COMPOSE_FILE" down --remove-orphans
 $DC --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
 echo ""

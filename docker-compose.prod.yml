@@ -1,53 +1,25 @@
 # ═══════════════════════════════════════════════════════════════
-# bili_audio_hub 生产部署编排（单机 VPS：postgres + hub）
+# bili_audio_hub 生产部署编排（单机 VPS：仅 Hub 容器）
+# 数据库：与当前项目 yt_aduio_book_one_to_all_v2 共用同一 PostgreSQL 实例
+#         （202.93.4.34:5432，容器 audiobook_postgres）中的独立库 bili_hub
+#         （角色 hub_app）；连接串由 config/.env.local 的 HUB_DSN 指定。
+#         → 备份 / 恢复 / 巡检 / 阶段三同步与 audiobook 库同机同实例，便于统一处理；
+#           本机不再起 postgres 容器（原本地卷 pgdata 保留作回滚，可手工删除）。
 # 用法（由 scripts/deploy/git-server-deploy.sh 调用）：
 #   docker compose --env-file config/.env.local -f docker-compose.prod.yml up -d --build
 # 说明：
 #   - Hub 的配置来自容器内 /config/.env.local（宿主 ./config/.env.local，rw 挂载，
 #     管理台「配置中心」会写回该文件，重建容器不丢）
-#   - postgres 不对公网暴露端口，仅 compose 网络内可达
 #   - 数据库迁移在 Hub 启动时由 hub.db.init_db() 自动执行（migrations/*.sql）
+#   - Hub 容器需能出网访问 202.93.4.34:5432（启动时即连库）
 # ═══════════════════════════════════════════════════════════════
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: bili_hub_pg
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${HUB_DB_USER:-hub_app}
-      POSTGRES_PASSWORD: ${HUB_DB_PASSWORD:?请在 config/.env.local 设置 HUB_DB_PASSWORD}
-      POSTGRES_DB: ${HUB_DB_NAME:-bili_hub}
-    # 小内存机器（1C/1G）保守参数
-    command:
-      - postgres
-      - -c
-      - shared_buffers=32MB
-      - -c
-      - max_connections=40
-      - -c
-      - work_mem=2MB
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${HUB_DB_USER:-hub_app} -d ${HUB_DB_NAME:-bili_hub}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "2"
-
   hub:
     build:
       context: .
       dockerfile: docker/Dockerfile.hub
     container_name: bili_hub_api
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
       # 配置中心读写的运行时配置文件（宿主 ./config 目录 rw 挂载到 /config）
       HUB_ENV_FILE: /config/.env.local
@@ -68,6 +40,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-volumes:
-  pgdata:
