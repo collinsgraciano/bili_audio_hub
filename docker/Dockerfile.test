@@ -1,0 +1,9 @@
+# docker/Dockerfile.test
+# 测试镜像：在生产镜像（bili_audio_hub-hub）基础上补 ffmpeg/ffprobe——
+# Hub 镜像本身不带（音频处理在 Worker 侧），但 worker 音频/切片用例需要。
+# 仅服务器上跑 pytest 用，不参与生产编排。
+ARG BASE_IMAGE=bili_audio_hub-hub:latest
+FROM ${BASE_IMAGE}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*

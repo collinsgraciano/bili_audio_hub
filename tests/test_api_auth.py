@@ -112,7 +112,8 @@ def test_admin_validation_and_settings_redaction(client):
     assert r.status_code == 400
     s = client.get("/api/hub/settings", headers=ADMIN).json()
     txt = str(s)
-    assert settings.HF_AUDIO_TOKEN not in txt
+    if settings.HF_AUDIO_TOKEN:
+        assert settings.HF_AUDIO_TOKEN not in txt
     if settings.TG_BOT_TOKENS:
         assert settings.TG_BOT_TOKENS.split(",")[0].strip() not in txt
     wd = client.post("/api/hub/watchdog/run", headers=ADMIN)
