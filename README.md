@@ -16,6 +16,8 @@
 | `docker/Dockerfile.hub`、`docker-compose.prod.yml`、`config/.env.example` | 生产镜像与单机编排（postgres + hub）、服务器配置模板 |
 | `scripts/deploy/git-server-deploy.sh` | 服务器端一键部署（`git pull` → 检查/生成 `config/.env.local` → 智能构建 → 重启 → 健康检查） |
 | `scripts/db_backup.sh` | `bili_hub` 备份脚本（在生产 VPS 上对本机 PG 容器执行 `pg_dump -Fc`，默认保留 14 份） |
+| `scripts/run_tests_docker.sh`、`docker/Dockerfile.test` | 服务器上跑 pytest：临时容器挂载仓库源码 + 独立测试库 `bili_hub_test`（首次自动构建「生产镜像 + ffmpeg」的测试镜像，跑完删测试库）；全量约 1 分钟 |
+| `scripts/run_tests_tunnel.py` | 本地跑 pytest：经 SSH 隧道连线上 PG 的 `bili_hub_test`（无服务器 shell 时用，全量约 20 分钟） |
 | `tests/`、`scripts/accept_phase1.py` | 76 个 pytest 用例 + F1~F5/F8 验收脚本 |
 
 ## 生产部署（VPS Docker）
