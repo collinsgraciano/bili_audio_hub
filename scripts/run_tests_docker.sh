@@ -10,7 +10,7 @@
 # ═══════════════════════════════════════════════════════════════
 set -euo pipefail
 
-SERVER_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SERVER_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$SERVER_PATH"
 
 ENV_FILE="config/.env.local"
