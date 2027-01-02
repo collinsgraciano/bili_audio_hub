@@ -56,9 +56,9 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 - **打开**：`https://colab.research.google.com/github/collinsgraciano/bili_audio_hub/blob/main/colab/hub_worker_colab.ipynb`
   （或 Colab 里 `文件 → 打开笔记本 → GitHub` 粘贴该仓库地址）。
 - **每次运行都从 GitHub 取最新代码**：第 ① 单元执行 `git clone --depth 1` 或 `git fetch --depth 1 origin main` + `git reset --hard FETCH_HEAD`（强制与远端一致），再装 `ffmpeg`、`deep-filter 0.5.6`（`/opt/deep-filter`）、`requests/PySocks`。
-- **引导密钥**：左侧 🔑 Secrets 添加 `HUB_WORKER_BOOTSTRAP_KEY`（或运行时按提示输入）；笔记本内**不写任何 TG/HF/DB/管理密钥**（TG/HF 配置由 Hub `/api/worker/config` 下发到 Worker 内存），密钥以环境变量传给 Worker 子进程（`ps` 不可见），Worker 令牌只在内存。
-- **单元**：① 拉代码+装依赖 → ② 参数（`HUB_URL/SLOTS/MAX_JOBS/IDLE_EXIT/WORKER_PROXY/BILI_PROXY/BILI_COOKIE`）→ ③ 后台启动 `python -m hub_worker --runtime colab`（日志 `/content/hub_worker.log`、PID `/content/hub_worker.pid`）→ ④ 看状态/日志 → ⑤ **更新代码并重启**（停旧 → 拉最新 → 装依赖 → 起新，调试用）→ ⑥ 优雅停止（SIGINT drain）。
-- **重新生成**：`python scripts/gen_colab.py [--dry-run] [--hub-url URL] [--repo URL] [--branch main] [--output PATH]`；生成时校验所有代码单元可编译、无明文密钥（正则扫描 Bot Token / `hf_` / 带密码 DSN / 管理密钥赋值）。
+- **引导密钥**：`HUB_WORKER_BOOTSTRAP_KEY` 已直接内置在笔记本第 ② 单元（`scripts/gen_colab.py` 的 `DEFAULT_BOOTSTRAP_KEY`，个人自用；环境变量 / Colab Secrets 可覆盖）；笔记本内**不写任何 TG/HF/DB/管理密钥**（TG/HF 配置由 Hub `/api/worker/config` 下发到 Worker 内存），密钥以环境变量传给 Worker 子进程（`ps` 不可见），Worker 令牌只在内存。
+- **单元**：① 拉代码+装依赖 → ② 参数（`HUB_URL/BOOTSTRAP_KEY/SLOTS/MAX_JOBS/IDLE_EXIT/WORKER_PROXY/BILI_PROXY/BILI_COOKIE`）→ ③ 后台启动 `python -m hub_worker --runtime colab`（日志 `/content/hub_worker.log`、PID `/content/hub_worker.pid`）→ ④ 看状态/日志 → ⑤ **更新代码并重启**（停旧 → 拉最新 → 装依赖 → 起新，调试用）→ ⑥ 优雅停止（SIGINT drain）。
+- **重新生成**：`python scripts/gen_colab.py [--dry-run] [--hub-url URL] [--repo URL] [--branch main] [--bootstrap-key KEY] [--output PATH]`；生成时校验所有代码单元可编译、无明文密钥（正则扫描 Bot Token / `hf_` / 带密码 DSN / 管理密钥赋值；内置引导密钥除外）。
 - 详细说明见 `docs/COLAB_GUIDE.md`。已用该启动参数对线上 Hub 冒烟：本地执行 `python -m hub_worker --hub http://117.55.234.219:8000 --runtime colab --slots 1 --idle-exit 2` 注册成功（`online ... bots=14 hf_repo=PeterllTaylor/tg-aduio tg_chat=-1003687236241`）并正常退出。
 
 ## 一句话架构

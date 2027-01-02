@@ -2,7 +2,7 @@
 
 > 笔记本：`colab/hub_worker_colab.ipynb`（由 `scripts/gen_colab.py` 生成，勿手改 `.ipynb`；改内容请改生成器后 `python scripts/gen_colab.py` 重新生成并提交）。
 >
-> 设计要点：Colab 只做执行面（只下音频 → DeepFilter → mp3 → 切片 → 先 HF 后 TG → 回报指针），**不直连数据库**，笔记本里**不含任何 TG / HF / 数据库 / 管理密钥**；**每次运行都从 GitHub 强制同步最新代码**，方便更新调试。
+> 设计要点：Colab 只做执行面（只下音频 → DeepFilter → mp3 → 切片 → 先 HF 后 TG → 回报指针），**不直连数据库**，笔记本里**不含任何 TG / HF / 数据库 / 管理密钥**；引导密钥 `HUB_WORKER_BOOTSTRAP_KEY` **直接内置在第 ② 单元**（个人自用，环境变量 / Colab Secrets 可覆盖）；**每次运行都从 GitHub 强制同步最新代码**，方便更新调试。
 
 ## 1. 打开笔记本
 
@@ -16,11 +16,13 @@ https://colab.research.google.com/github/collinsgraciano/bili_audio_hub/blob/mai
 
 > 打开的只是「笔记本外壳」；代码本体在第 ① 单元运行时从 GitHub `main` 拉取（`/content/bili_audio_hub`），所以代码改动**不需要**重新上传笔记本。只有 `gen_colab.py` 改了单元格内容时，才需要重新生成并提交 `.ipynb`，或直接上传新的 `.ipynb`。
 
-## 2. 配置引导密钥（Colab Secrets）
+## 2. 引导密钥（已内置，无需配置）
 
-1. Colab 左侧 🔑（Secrets）→ 添加新密钥：名称 `HUB_WORKER_BOOTSTRAP_KEY`，值 = Hub 的 `HUB_WORKER_BOOTSTRAP_KEY`（在生产服务器 `/root/bili_audio_hub/config/.env.local` 里；当前线上值见交付记录）。
-2. 打开「笔记本访问权限」开关（否则 `google.colab.userdata` 读不到）。
-3. 不想建 Secret 也可以：运行第 ② 单元时会用 `getpass` 交互提示输入（不落盘到笔记本）。
+第 ② 单元已直接写死 `BOOTSTRAP_KEY = "3eb7d388cb45421ecf97dd7ed69c0e91"`（线上 Hub 的 `HUB_WORKER_BOOTSTRAP_KEY`，个人使用场景下不介意明文入库）。
+
+- 覆盖优先级：环境变量 `HUB_WORKER_BOOTSTRAP_KEY` → Colab Secrets（同名）→ 内置值。什么都不配就直接用内置值。
+- 如需换密钥：改 `scripts/gen_colab.py` 的 `DEFAULT_BOOTSTRAP_KEY` 后重新生成并提交 `.ipynb`，或生成时传 `--bootstrap-key <值>`；传 `--bootstrap-key ""` 则不在笔记本中内置。
+- 旧方式（左侧 🔑 Secrets 添加 `HUB_WORKER_BOOTSTRAP_KEY`）仍然兼容，但不再是必需步骤。
 
 ## 3. 运行
 
@@ -81,9 +83,9 @@ Worker 从 Hub `/api/worker/config` 拉取：`TG_CHAT_ID`、14 个 Bot Token、`
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| ② 报「缺少 Worker 引导密钥」 | 未建 Secret 或未开笔记本访问权限 | Colab Secrets 添加 `HUB_WORKER_BOOTSTRAP_KEY` 并打开访问权限，或重跑 ② 按提示输入 |
+| ② 报「缺少 Worker 引导密钥」 | `BOOTSTRAP_KEY` 被清空且未设环境变量/Secret | 直接在第 ② 单元填回引导密钥，或设 `HUB_WORKER_BOOTSTRAP_KEY` |
 | ② 显示 `[警告] Hub 暂不可达` | `HUB_URL` 写错 / Hub 未启动 / 网络不通 | 浏览器打开 `HUB_URL/health` 确认；或在服务器 `bash scripts/deploy/git-server-deploy.sh` 检查 |
-| ③ 日志 `401 BOOTSTRAP_INVALID` / `WORKER_DISABLED` | 引导密钥不对，或该 Worker 被管理台禁用 | 核对 `config/.env.local` 的 `HUB_WORKER_BOOTSTRAP_KEY`；Worker 被禁用则在管理台「Worker」页点「启用」或重新注册 |
+| ③ 日志 `401 BOOTSTRAP_INVALID` / `WORKER_DISABLED` | 引导密钥不对（线上已轮换），或该 Worker 被管理台禁用 | 从线上 `/root/bili_audio_hub/config/.env.local` 取最新 `HUB_WORKER_BOOTSTRAP_KEY` 更新生成器内置值；Worker 被禁用则在管理台「Worker」页点「启用」或重新注册 |
 | 日志 `web 空间接口失败...回退 App 投稿接口` | Hub 侧扫描，不属于 Worker | 正常回退提示，无需处理 |
 | Worker 日志 B 站 `HTTP 412` / `-352` / `BILI_RISK` | Colab 出口 IP 被 B 站风控 | ② 填 `BILI_COOKIE`（有效浏览器 Cookie）或 `BILI_PROXY`（可用出口 SOCKS5），重启 Worker |
 | `DF_UNAVAILABLE` / `DF_FAILED` | `/opt/deep-filter` 未下载成功或无执行权限 | 重跑 ①（`install_deps()` 会重新下载并 `chmod +x`）；确认 `deep-filter --help` 返回 0/2 |
@@ -97,9 +99,10 @@ Worker 从 Hub `/api/worker/config` 拉取：`TG_CHAT_ID`、14 个 Bot Token、`
 python scripts/gen_colab.py --dry-run    # 只构建 + 校验 + 打印摘要，不写文件
 python scripts/gen_colab.py              # 生成 colab/hub_worker_colab.ipynb
 python scripts/gen_colab.py --hub-url http://1.2.3.4:8000 --repo https://github.com/<user>/<repo>.git --branch main
+python scripts/gen_colab.py --bootstrap-key ""   # 不内置引导密钥（回退环境变量 / Secrets）
 ```
 
-- 校验项：nbformat=4、代码单元全部可 `compile()`、必备标记齐全（`fetch`/`reset --hard`/`pull_latest_code`/`start_worker`/`stop_worker`/`HUB_WORKER_BOOTSTRAP_KEY` 等）、**无明文密钥**（正则：Telegram Bot Token、`hf_` 令牌、带密码的 `postgres(ql)://` DSN、`HUB_ADMIN_KEY=`/`RELAY_API_KEY=` 赋值）。
+- 校验项：nbformat=4、代码单元全部可 `compile()`、必备标记齐全（`fetch`/`reset --hard`/`pull_latest_code`/`start_worker`/`stop_worker`/`HUB_WORKER_BOOTSTRAP_KEY` 等）、**除内置引导密钥外无其他明文密钥**（正则：Telegram Bot Token、`hf_` 令牌、带密码的 `postgres(ql)://` DSN、`HUB_ADMIN_KEY=`/`RELAY_API_KEY=` 赋值）。
 - 测试：`tests/test_gen_colab.py`（6 用例）校验结构、编译、自定义参数、密钥泄漏检测、CLI `--dry-run`/写文件、以及**仓库内 `.ipynb` 必须与生成器输出一致**。
 
 ## 9. 本机冒烟记录（2027-01-01）

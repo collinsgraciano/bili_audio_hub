@@ -5,7 +5,7 @@
 笔记本结构（纯 Python 单元格，无 shell 魔法，方便静态编译校验）：
   md    标题 / 使用步骤 / 多会话并行 / 常见问题
   ① 拉取最新代码 + 安装依赖   —— 每次运行都 `git fetch + reset --hard origin/main`，保证拿到 GitHub 最新代码
-  ② 参数配置                  —— HUB_URL / SLOTS / 代理 / B 站 Cookie；引导密钥取自 Colab Secrets 或 input
+  ② 参数配置                  —— HUB_URL / SLOTS / 代理 / B 站 Cookie；引导密钥直接内置（环境变量 / Secrets 可覆盖）
   ③ 启动 Worker               —— 后台进程 `python -m hub_worker --runtime colab`，日志 /content/hub_worker.log
   ④ 查看状态与最近日志
   ⑤ 更新代码并重启            —— 开发调试：push 后运行本单元即可用最新代码重启
@@ -17,8 +17,9 @@
     python scripts/gen_colab.py --hub-url http://1.2.3.4:8000 --branch main \
         --repo https://github.com/collinsgraciano/bili_audio_hub.git --output colab/hub_worker_colab.ipynb
 
-安全：笔记本中**不含任何 TG / HF / 数据库 / 管理密钥**；引导密钥由运行时从 Colab Secrets 或 input 获取，
-以环境变量传入 Worker 子进程（不出现在命令行参数）。生成时用正则扫描，发现明文密钥即失败退出（返回码 1）。
+安全：笔记本中**不含任何 TG / HF / 数据库 / 管理密钥**；引导密钥 `HUB_WORKER_BOOTSTRAP_KEY` 按用户要求直接内置在
+第 ② 单元（个人自用），环境变量 / Colab Secrets 可覆盖；以环境变量传入 Worker 子进程（不出现在命令行参数）。
+生成时用正则扫描，发现明文密钥即失败退出（返回码 1）。
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REPO = "https://github.com/collinsgraciano/bili_audio_hub.git"
 DEFAULT_BRANCH = "main"
 DEFAULT_HUB_URL = "http://117.55.234.219:8000"
+DEFAULT_BOOTSTRAP_KEY = "3eb7d388cb45421ecf97dd7ed69c0e91"   # 线上 Hub 的 HUB_WORKER_BOOTSTRAP_KEY（个人自用，直接内置）
 DEFAULT_OUTPUT = ROOT / "colab" / "hub_worker_colab.ipynb"
 
 # 明文密钥特征（只做通用模式匹配，生成器本身不保存任何真实密钥）
@@ -49,8 +51,8 @@ Colab 只做**执行面**：拉取 Hub 任务 → 只下音频 → DeepFilter �
 **不直连数据库**，也**不在本笔记本里保存 TG / HF 密钥**（由 Hub `/api/worker/config` 按 Worker 令牌下发到内存）。
 
 ## 使用步骤
-1. 左侧 🔑「Secrets」添加 `HUB_WORKER_BOOTSTRAP_KEY`（值 = Hub 的 `HUB_WORKER_BOOTSTRAP_KEY`），并打开「笔记本访问权限」；
-   也可以不建 Secret，运行第 ② 单元时按提示输入。
+1. 引导密钥 `HUB_WORKER_BOOTSTRAP_KEY` 已**直接内置**在第 ② 单元（`BOOTSTRAP_KEY = "..."`，个人自用不怕泄漏）；
+   如需临时覆盖，设置环境变量 `HUB_WORKER_BOOTSTRAP_KEY` 或 Colab Secrets 即可（环境变量 / Secret 优先于内置值）。
 2. `运行时 → 全部运行`（或依次运行 ① → ② → ③）。
 3. 看第 ④ 单元日志：出现 `online hub=... worker_id=colab-xxxxxxxx` 即已上线；Hub 管理台「Worker」页可见 `online`。
 4. **更新 / 调试**：代码改动 push 到 GitHub `main` 后，直接运行第 ⑤ 单元「更新代码并重启」——
@@ -123,10 +125,11 @@ pull_latest_code()
 install_deps()
 '''
 
-CELL_PARAMS = '''# ② 参数配置（不要在本笔记本里写 TG / HF / 数据库密钥：它们由 Hub 按 Worker 令牌下发到内存）
-import getpass, os, socket
+CELL_PARAMS = '''# ② 参数配置（不要在本笔记本里写 TG / HF / 数据库 / 管理密钥：它们由 Hub 按 Worker 令牌下发到内存）
+import os, socket
 
 HUB_URL = __HUB_URL__          # Hub 地址（不要以 / 结尾）
+BOOTSTRAP_KEY = __BOOTSTRAP_KEY__  # Worker 引导密钥（直接内置；环境变量 / Colab Secrets 可覆盖）
 SLOTS = 2                       # 并发槽位数（免费 Colab 建议 1~2，Pro 可 2~4）
 MAX_JOBS = 0                    # 完成 N 个任务后自动退出（0=常驻；调试可设 1）
 IDLE_EXIT = 0                   # 连续 N 次无任务后退出（0=常驻；调试可设 2~3）
@@ -142,7 +145,7 @@ if not DISPLAY_NAME:
     DISPLAY_NAME = "colab-" + (socket.gethostname() or "worker").replace(".", "")[-6:]
 
 def _read_secret(name):
-    """引导密钥来源：环境变量 → Colab Secrets（左侧 🔑）→ 交互输入（不写进笔记本）。"""
+    """引导密钥覆盖来源：环境变量 → Colab Secrets（左侧 🔑）→ 都没有则用内置值。"""
     v = (os.environ.get(name) or "").strip()
     if v:
         return v
@@ -154,14 +157,11 @@ def _read_secret(name):
             return v
     except Exception:
         pass
-    v = getpass.getpass("%s: " % name).strip()
-    if v:
-        os.environ[name] = v
-    return v
+    return ""
 
-BOOTSTRAP_KEY = _read_secret("HUB_WORKER_BOOTSTRAP_KEY")
+BOOTSTRAP_KEY = _read_secret("HUB_WORKER_BOOTSTRAP_KEY") or BOOTSTRAP_KEY
 if not BOOTSTRAP_KEY:
-    raise SystemExit("缺少 Worker 引导密钥：请在 Colab Secrets 添加 HUB_WORKER_BOOTSTRAP_KEY，或重跑本单元后按提示输入")
+    raise SystemExit("缺少 Worker 引导密钥：请在第 ② 单元填写 BOOTSTRAP_KEY，或设置环境变量 HUB_WORKER_BOOTSTRAP_KEY")
 print("HUB_URL=%s SLOTS=%s DISPLAY_NAME=%s BOOTSTRAP_KEY=已设置(%d 位，不显示)" % (
     HUB_URL, SLOTS, DISPLAY_NAME, len(BOOTSTRAP_KEY)))
 print("WORKER_PROXY=%s BILI_PROXY=%s BILI_COOKIE=%s" % (
@@ -308,10 +308,12 @@ def _cell(kind: str, src: str) -> dict:
 
 
 def build_notebook(repo: str = DEFAULT_REPO, branch: str = DEFAULT_BRANCH,
-                   hub_url: str = DEFAULT_HUB_URL) -> dict:
+                   hub_url: str = DEFAULT_HUB_URL,
+                   bootstrap_key: str = DEFAULT_BOOTSTRAP_KEY) -> dict:
     install = (CELL_INSTALL.replace("__REPO_URL__", json.dumps(repo))
                             .replace("__REPO_BRANCH__", json.dumps(branch)))
-    params = CELL_PARAMS.replace("__HUB_URL__", json.dumps(hub_url))
+    params = (CELL_PARAMS.replace("__HUB_URL__", json.dumps(hub_url))
+                         .replace("__BOOTSTRAP_KEY__", json.dumps(bootstrap_key or "")))
     cells = [
         _cell("markdown", MD_INTRO),
         _cell("code", install),
@@ -377,11 +379,14 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", default=DEFAULT_REPO, help="GitHub 仓库地址")
     ap.add_argument("--branch", default=DEFAULT_BRANCH, help="分支（默认 main）")
     ap.add_argument("--hub-url", default=DEFAULT_HUB_URL, help="Hub 地址")
+    ap.add_argument("--bootstrap-key", default=DEFAULT_BOOTSTRAP_KEY,
+                    help="直接内置到笔记本的 Worker 引导密钥（传空串则回退到环境变量/Secrets）")
     ap.add_argument("--output", default=str(DEFAULT_OUTPUT), help="输出 .ipynb 路径")
     ap.add_argument("--dry-run", action="store_true", help="只构建 + 校验 + 打印摘要，不写文件")
     a = ap.parse_args(argv)
 
-    nb = build_notebook(repo=a.repo, branch=a.branch, hub_url=a.hub_url)
+    nb = build_notebook(repo=a.repo, branch=a.branch, hub_url=a.hub_url,
+                        bootstrap_key=a.bootstrap_key)
     problems = validate_notebook(nb)
     code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
     print(f"仓库: {a.repo} (分支 {a.branch})")

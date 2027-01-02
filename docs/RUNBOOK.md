@@ -119,7 +119,7 @@ cd /root/bili_audio_hub && bash scripts/deploy/git-server-deploy.sh
 - 笔记本：`colab/hub_worker_colab.ipynb`（生成器 `scripts/gen_colab.py`，`--dry-run` 只校验不写；`--hub-url/--repo/--branch/--output` 可覆盖）。
 - 直链打开：`https://colab.research.google.com/github/collinsgraciano/bili_audio_hub/blob/main/colab/hub_worker_colab.ipynb`。
 - 第 ① 单元每次运行都 `git fetch --depth 1 origin main` + `git reset --hard FETCH_HEAD`（首次 `git clone --depth 1`），再装 `ffmpeg`、`deep-filter 0.5.6`（`/opt/deep-filter`）、`requests/PySocks`；第 ⑤ 单元「更新代码并重启」= 优雅停旧 → 拉最新 → 装依赖 → 起新。
-- 引导密钥走 Colab Secrets（`HUB_WORKER_BOOTSTRAP_KEY`）或 `getpass`，以环境变量传给 Worker 子进程（不出现在命令行参数/笔记本中）；TG/HF 配置由 `/api/worker/config` 下发到 Worker 内存。
+- 引导密钥 `HUB_WORKER_BOOTSTRAP_KEY` 直接内置在笔记本第 ② 单元（`scripts/gen_colab.py` 的 `DEFAULT_BOOTSTRAP_KEY`，环境变量 / Colab Secrets 可覆盖），以环境变量传给 Worker 子进程（不出现在命令行参数）；TG/HF 配置由 `/api/worker/config` 下发到 Worker 内存。
 - 冒烟（已做）：本机 `HUB_WORKER_BOOTSTRAP_KEY=... python -m hub_worker --hub http://117.55.234.219:8000 --slots 1 --runtime colab --display-name colab-smoke --poll-interval 1 --idle-exit 2` → 注册 `colab-a34811cb`、拉到 `bots=14 hf_repo=PeterllTaylor/tg-aduio tg_chat=-1003687236241`、空 claim 两次退出；线上库留有 `colab-a34811cb`（offline）记录。
 - 避免与生产任务抢跑：调试时在 ② 里设 `MAX_JOBS=1` 或 `IDLE_EXIT=3`；注意线上库已有 1 个频道 50 条 `discovered` 视频、暂无 queued 任务。
 

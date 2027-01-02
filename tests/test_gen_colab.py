@@ -51,6 +51,9 @@ def test_build_notebook_structure_compile_and_markers():
     # 引导密钥走环境变量传给子进程，不出现在命令行参数里
     assert 'env["HUB_WORKER_BOOTSTRAP_KEY"] = BOOTSTRAP_KEY' in text
     assert '"--bootstrap-key"' not in text
+    # 引导密钥直接内置在第 ② 单元（个人自用），默认值已写入
+    assert f'BOOTSTRAP_KEY = "{gen.DEFAULT_BOOTSTRAP_KEY}"' in text
+    assert gen.DEFAULT_BOOTSTRAP_KEY in text
     # 笔记本内不得包含 TG / HF / DB 密钥字样
     for forbidden in ("TG_BOT_TOKENS", "HF_AUDIO_TOKEN", "POSTGRES", "HUB_ADMIN_KEY", "HUB_DSN"):
         assert forbidden not in text, forbidden
@@ -58,12 +61,16 @@ def test_build_notebook_structure_compile_and_markers():
 
 def test_validate_notebook_passes_and_custom_args_reflected():
     nb = gen.build_notebook(repo="https://github.com/example/demo.git", branch="dev",
-                            hub_url="http://10.0.0.5:9000")
+                            hub_url="http://10.0.0.5:9000", bootstrap_key="demo-bootstrap-key")
     assert gen.validate_notebook(nb) == []
     text = _text(nb)
     assert 'REPO_URL = "https://github.com/example/demo.git"' in text
     assert 'REPO_BRANCH = "dev"' in text
     assert 'HUB_URL = "http://10.0.0.5:9000"' in text
+    assert 'BOOTSTRAP_KEY = "demo-bootstrap-key"' in text
+    # 传空串 = 不内置，回退到环境变量 / Colab Secrets
+    nb_empty = gen.build_notebook(bootstrap_key="")
+    assert 'BOOTSTRAP_KEY = ""' in _text(nb_empty)
 
 
 def test_find_secret_leaks_detects_tokens_and_clean_notebook_is_clean():
