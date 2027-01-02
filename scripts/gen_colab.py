@@ -269,6 +269,12 @@ def start_worker():
     env["BILI_PROXY"] = BILI_PROXY or ""
     env["BILI_COOKIE"] = BILI_COOKIE or ""
     os.makedirs(TMP_DIR, exist_ok=True)
+    # 日志轮转：单文件超过 20MB 时改名为 .1（覆盖更早的 .1），避免长期会话里只增不减
+    try:
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 20 * 1024 * 1024:
+            os.replace(LOG_FILE, LOG_FILE + ".1")
+    except OSError:
+        pass
     logf = open(LOG_FILE, "a", encoding="utf-8", errors="replace")
     logf.write("\\n===== start %s =====\\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
     logf.flush()

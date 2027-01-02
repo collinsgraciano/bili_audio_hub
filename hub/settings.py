@@ -75,6 +75,9 @@ HEARTBEAT_SECONDS = env_int("HEARTBEAT_SECONDS", 30)
 WORKER_OFFLINE_SECONDS = env_int("WORKER_OFFLINE_SECONDS", 120)
 # 离线 Worker 自动清理：status='offline' 且 last_seen_at 超过该时长（默认 1 小时）的行由看门狗删除；0 = 不删除
 WORKER_PURGE_AFTER_SECONDS = env_int("WORKER_PURGE_AFTER_SECONDS", 3600)
+# 日志保留期（天）：看门狗按小时节流分批删除超过保留期的 hub_job_logs / hub_audit_logs；0 = 不清理
+JOB_LOG_RETENTION_DAYS = env_int("JOB_LOG_RETENTION_DAYS", 7)
+AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 10)
 WATCHDOG_INTERVAL_SECONDS = env_int("WATCHDOG_INTERVAL_SECONDS", 15)
 MAX_ATTEMPTS = env_int("MAX_ATTEMPTS", 4)
 MAX_SPLIT_SEGMENTS = 9

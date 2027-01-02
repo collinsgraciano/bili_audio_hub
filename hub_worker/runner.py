@@ -18,6 +18,9 @@ from .tg import BotPool, TgError
 
 MEDIA_EXT = (".m4a", ".mp3", ".wav", ".aac", ".ogg", ".flac", ".opus",
              ".mp4", ".mkv", ".webm", ".flv", ".ts", ".m4s", ".mov", ".avi")
+# 本地文件清理：worker_audit 只保留最近 N 个任务审计 JSON；启动时清理超过 24h 的遗留任务临时目录
+AUDIT_KEEP_FILES = 200
+STALE_TMP_SECONDS = 24 * 3600
 
 
 class JobFailed(Exception):
@@ -135,6 +138,7 @@ class Worker:
         self.df_timeout = float(lim.get("df_timeout_seconds") or 5400)
         self.tmp_root.mkdir(parents=True, exist_ok=True)
         self.audit_dir.mkdir(parents=True, exist_ok=True)
+        self._sweep_stale_tmp()
 
     # ────────────────────────── 生命周期 ──────────────────────────
     def run(self):
@@ -286,8 +290,41 @@ class Worker:
                    "at": datetime.now(timezone.utc).isoformat(), "stages": audit}
             (self.audit_dir / f"job_{job_id}.json").write_text(
                 json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            self._prune_audit()
         except Exception as e:  # noqa: BLE001
             self._log(f"write audit error: {e}")
+
+    def _prune_audit(self):
+        """只保留最近 AUDIT_KEEP_FILES 个 job_*.json 审计文件，防止本地审计目录无限增长。"""
+        try:
+            files = [p for p in self.audit_dir.glob("job_*.json") if p.is_file()]
+            if len(files) <= AUDIT_KEEP_FILES:
+                return
+            files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+            for p in files[AUDIT_KEEP_FILES:]:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _sweep_stale_tmp(self):
+        """启动时清理上次被强杀遗留的任务临时目录（只删超过 STALE_TMP_SECONDS 的 job_* 目录）。"""
+        cutoff = time.time() - STALE_TMP_SECONDS
+        removed = 0
+        try:
+            for p in self.tmp_root.glob("job_*"):
+                try:
+                    if p.is_dir() and p.stat().st_mtime < cutoff:
+                        shutil.rmtree(p, ignore_errors=True)
+                        removed += 1
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        if removed:
+            self._log(f"stale tmp swept: {removed} dirs (> {STALE_TMP_SECONDS // 3600}h)")
 
     def _process(self, job: dict):
         job_id, attempt = int(job["job_id"]), int(job["attempt"])
@@ -317,7 +354,9 @@ class Worker:
             self._report_failure(job, JobFailed("retryable", st.get("stage") or "unknown", "WORKER_ERROR",
                                                 f"{type(e).__name__}: {str(e)[:300]}"), t0, st)
         finally:
-            if (ok or st["lease_lost"].is_set()) and not self.keep_tmp:
+            # 无论成功/失败/租约丢失都清理临时目录（含 50MB+ 音频与 wav 中间文件），
+            # 仅在显式 keep_tmp（调试）时保留；失败残留由启动时的 stale tmp 清理兜底
+            if not self.keep_tmp:
                 shutil.rmtree(tmp, ignore_errors=True)
             self._write_audit(job_id, audit, tmp, ok, st)
             with self._lock:

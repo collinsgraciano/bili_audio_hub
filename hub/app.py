@@ -37,7 +37,8 @@ def _watchdog_loop():
         try:
             res = jobs_svc.watchdog()
             _watchdog_state.update(last_run_at=time.time(), last_result=res, runs=_watchdog_state["runs"] + 1)
-            if res.get("expired_jobs") or res.get("offline_workers") or res.get("purged_workers") or res.get("reset_probing"):
+            if (res.get("expired_jobs") or res.get("offline_workers") or res.get("purged_workers")
+                    or res.get("reset_probing") or res.get("purged_job_logs") or res.get("purged_audit_logs")):
                 log.info("watchdog: %s", {k: (len(v) if isinstance(v, list) else v) for k, v in res.items()})
         except Exception as e:  # noqa: BLE001
             _watchdog_state["errors"] += 1

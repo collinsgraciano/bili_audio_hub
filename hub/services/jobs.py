@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from psycopg2.extras import execute_values
 
@@ -17,6 +18,13 @@ from .audit import add_audit
 
 TERMINAL_JOB = ("done", "dead", "failed", "cancelled")
 ACTIVE_JOB = ("queued", "leased", "running")
+
+# 日志保留期清理：看门狗每 15s 跑一次，但清理最多每小时执行一次；单批 5000 行、单次最多 40 批，
+# 避免一次性删百万行造成长事务/长锁（剩余的下个小时继续删）。
+LOG_PURGE_INTERVAL_SECONDS = 3600
+LOG_PURGE_BATCH = 5000
+LOG_PURGE_MAX_BATCHES = 40
+_last_log_purge_at: float = 0.0
 
 
 def _backoff(attempt: int, code: str = "") -> int:
@@ -491,7 +499,37 @@ def report(job_id: int, worker_id: str, attempt: int, payload: dict) -> dict:
 
 # ────────────────────────────── 看门狗 ──────────────────────────────
 
+def _purge_expired_logs(cur, table: str, days: int) -> int:
+    """分批删除 created_at 超过保留天数的日志行，返回删除行数；days<=0 表示不清理。
+
+    table 仅允许调用方传入固定表名（白名单校验，防拼接注入）。分批用 (created_at, id) 索引取最老的
+    LOG_PURGE_BATCH 行，删完一批再取下一批，单批一个短事务内的子语句，避免长锁。
+    """
+    if days <= 0:
+        return 0
+    if table not in ("hub_job_logs", "hub_audit_logs"):
+        raise ValueError(f"unsupported log table: {table!r}")
+    total = 0
+    for _ in range(LOG_PURGE_MAX_BATCHES):
+        cur.execute(f"""
+            WITH doomed AS (
+                SELECT id FROM public.{table}
+                WHERE created_at < now() - make_interval(days => %s)
+                ORDER BY created_at, id
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM public.{table} t USING doomed d WHERE t.id = d.id
+        """, (int(days), int(LOG_PURGE_BATCH)))
+        n = cur.rowcount or 0
+        total += n
+        if n < LOG_PURGE_BATCH:
+            break
+    return total
+
+
 def watchdog() -> dict:
+    global _last_log_purge_at
     with db.tx() as conn, db.cursor(conn) as cur:
         cur.execute("""
             WITH expired AS (
@@ -579,8 +617,19 @@ def watchdog() -> dict:
             WHERE status = 'probing' AND updated_at < now() - make_interval(secs => %s)
         """, (settings.PROBE_STALE_SECONDS,))
         reset_probing = cur.rowcount
+        # 日志保留期清理：hub_job_logs 保留 JOB_LOG_RETENTION_DAYS 天、hub_audit_logs 保留
+        # AUDIT_RETENTION_DAYS 天（默认 7 / 10，0 = 不清理）；最多每小时执行一次
+        purged_job_logs = purged_audit_logs = 0
+        now_ts = time.time()
+        if now_ts - _last_log_purge_at >= LOG_PURGE_INTERVAL_SECONDS:
+            purged_job_logs = _purge_expired_logs(
+                cur, "hub_job_logs", int(getattr(settings, "JOB_LOG_RETENTION_DAYS", 7) or 0))
+            purged_audit_logs = _purge_expired_logs(
+                cur, "hub_audit_logs", int(getattr(settings, "AUDIT_RETENTION_DAYS", 10) or 0))
+            _last_log_purge_at = now_ts
     return {"expired_jobs": expired, "offline_workers": int(offline), "reset_chapters": int(reset_chapters),
-            "purged_workers": purged, "reset_probing": int(reset_probing)}
+            "purged_workers": purged, "reset_probing": int(reset_probing),
+            "purged_job_logs": int(purged_job_logs), "purged_audit_logs": int(purged_audit_logs)}
 
 
 # ────────────────────────────── 管理动作 ──────────────────────────────
