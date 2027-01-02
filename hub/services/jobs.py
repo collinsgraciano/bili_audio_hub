@@ -128,7 +128,9 @@ def claim(worker_id: str, limit: int = 1) -> list[dict]:
             UPDATE public.hub_jobs j
             SET status = 'leased', worker_id = %s, attempt = j.attempt + 1,
                 claimed_at = now(), heartbeat_at = now(),
-                lease_expires_at = now() + make_interval(secs => %s), updated_at = now()
+                lease_expires_at = now() + make_interval(secs => %s),
+                next_run_at = now(), error_stage = NULL, error_code = NULL, error_message = NULL,
+                updated_at = now()
             FROM candidate c WHERE j.job_id = c.job_id
             RETURNING j.job_id, j.book_id, j.chapter_id, j.bvid, j.attempt, j.payload, j.max_attempts
         """, (limit, worker_id, settings.LEASE_SECONDS))
@@ -545,6 +547,32 @@ def watchdog() -> dict:
             WHERE status = 'online' AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => %s))
         """, (settings.WORKER_OFFLINE_SECONDS,))
         offline = cur.rowcount
+        # 离线超过 WORKER_PURGE_AFTER_SECONDS（默认 1 小时）的 Worker 从列表自动删除；
+        # 仅删 status='offline'（disabled/revoked 保留），且不删仍持有活跃租约的 Worker
+        purged: list[str] = []
+        purge_after = int(getattr(settings, "WORKER_PURGE_AFTER_SECONDS", 3600) or 0)
+        if purge_after > 0:
+            cur.execute("""
+                WITH gone AS (
+                    SELECT w.worker_id
+                    FROM public.hub_workers w
+                    WHERE w.status = 'offline'
+                      AND w.last_seen_at IS NOT NULL
+                      AND w.last_seen_at < now() - make_interval(secs => %s)
+                      AND NOT EXISTS (SELECT 1 FROM public.hub_jobs j
+                                      WHERE j.worker_id = w.worker_id
+                                        AND j.status IN ('leased', 'running'))
+                    FOR UPDATE OF w SKIP LOCKED
+                )
+                DELETE FROM public.hub_workers w
+                USING gone g
+                WHERE w.worker_id = g.worker_id
+                RETURNING w.worker_id
+            """, (purge_after,))
+            purged = [r["worker_id"] for r in cur.fetchall()]
+            if purged:
+                add_audit(cur, "system", "worker_autopurge", "worker", None,
+                          detail={"worker_ids": purged, "offline_seconds": purge_after})
         # 探测认领后卡在 probing 的视频（Hub 崩溃/重启）退回 discovered，交给探测调度重新认领
         cur.execute("""
             UPDATE public.hub_videos SET status = 'discovered', updated_at = now()
@@ -552,7 +580,7 @@ def watchdog() -> dict:
         """, (settings.PROBE_STALE_SECONDS,))
         reset_probing = cur.rowcount
     return {"expired_jobs": expired, "offline_workers": int(offline), "reset_chapters": int(reset_chapters),
-            "reset_probing": int(reset_probing)}
+            "purged_workers": purged, "reset_probing": int(reset_probing)}
 
 
 # ────────────────────────────── 管理动作 ──────────────────────────────

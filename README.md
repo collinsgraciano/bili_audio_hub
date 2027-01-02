@@ -53,7 +53,7 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 
 ## 调度（Hub 内置后台线程）
 
-- **看门狗**（`WATCHDOG_INTERVAL_SECONDS`，默认 15s）：回收过期租约、把超时无心跳的 Worker 标 `offline`、复位卡死的 `probing` 视频。
+- **看门狗**（`WATCHDOG_INTERVAL_SECONDS`，默认 15s）：回收过期租约、把超时无心跳的 Worker 标 `offline`、删除离线超过 `WORKER_PURGE_AFTER_SECONDS`（默认 3600s = 1 小时）的 Worker 记录（仅 `status='offline'` 且不持有活跃租约；`disabled`/`revoked` 保留；设为 0 关闭）、复位卡死的 `probing` 视频。
 - **自动探测入队**（`PROBE_ENABLED`，周期 `PROBE_INTERVAL_SECONDS` 默认 30s，每批 `PROBE_BATCH_SIZE` 默认 3 条）：把频道扫描出的 `discovered` 视频探测 `view` → 建 `books`/`audiobook_chapters`/`hub_jobs(ingest_chapter)`。只处理所属频道 `auto_enqueue=true` 且 `enabled` 的视频；探测失败退回 `discovered` 并写 `error_code`，在 `PROBE_RETRY_BACKOFF_SECONDS`（默认 600s）内不重试；`VIDEO_NOT_FOUND` 直接标 `skipped`。手动触发一批：`POST /api/hub/probe/run {"limit": N}`。以上 4 项均在管理台「配置中心 → 调度、租约与重试」可改，立即生效。
 
 ## Colab Worker（阶段二）

@@ -71,6 +71,11 @@ def test_expired_lease_watchdog_requeues_then_second_worker_resumes():
     j2 = jobs.claim(w2, 1)[0]
     assert j2["job_id"] == jid and j2["attempt"] == 2
     assert j2["done"] == {"tg": False, "hf": False}
+    # 被重新认领后，上一次回收留下的 error_code / next_run_at 已清空（不再在列表里显示过期错误与「下次」时间）
+    row2 = db.fetchone("SELECT status, next_run_at, error_stage, error_code, error_message FROM public.hub_jobs WHERE job_id = %s",
+                       (jid,))
+    assert row2["status"] == "leased" and row2["error_code"] is None and row2["error_stage"] is None
+    assert row2["error_message"] is None
 
     # 旧 Worker 持旧 attempt 回报 → 409 LEASE_LOST（fencing）
     with pytest.raises(ApiError) as ei2:
@@ -147,3 +152,56 @@ def test_watchdog_marks_offline_worker_and_resets_orphan_chapters():
                       (got[0]["book_id"], got[0]["chapter_id"]))
     assert ch0["upload_status"] == "processing" and ch0["worker_id"] == w1
     assert jid == got[0]["job_id"]
+
+
+def test_watchdog_purges_workers_offline_over_retention():
+    """离线超过 WORKER_PURGE_AFTER_SECONDS（默认 1 小时）的 Worker 自动从列表删除；
+    未超时的离线 Worker、在线 Worker、被禁用/吊销的 Worker、仍持有活跃租约的 Worker 保留。"""
+    old_offline = _reg("purge-old-offline")      # 离线且超时 → 应删除
+    fresh_offline = _reg("purge-fresh-offline")  # 离线但未超时 → 保留
+    online = _reg("purge-online")                # 在线（心跳新鲜）→ 保留
+    disabled = _reg("purge-disabled")            # 被禁用（即使很久没心跳）→ 保留
+    busy = _reg("purge-busy")                    # 状态人为置 offline 但持有活跃租约 → 保留
+    keep = settings.WORKER_PURGE_AFTER_SECONDS
+
+    # 让 busy 持有一条有效租约（先有可认领任务）
+    probe.import_video("BV1LEASE0005", client=FakeViewClient(pages=1))
+    claimed = jobs.claim(busy, 1)
+    assert claimed, "busy worker 应认领到任务"
+    workers.disable_worker(disabled, actor="admin")
+
+    with db.tx() as conn, db.cursor(conn) as cur:
+        old = keep + 60
+        cur.execute("UPDATE public.hub_workers SET last_seen_at = now() - make_interval(secs => %s) WHERE worker_id = %s",
+                    (old, old_offline))
+        cur.execute("UPDATE public.hub_workers SET last_seen_at = now() - make_interval(secs => %s) WHERE worker_id = %s",
+                    (old, disabled))
+        cur.execute("UPDATE public.hub_workers SET last_seen_at = now() - make_interval(secs => %s) WHERE worker_id = %s",
+                    (old, busy))
+        # fresh_offline：离线但只过去 10 分钟
+        cur.execute("UPDATE public.hub_workers SET status = 'offline', last_seen_at = now() - interval '600 seconds' WHERE worker_id = %s",
+                    (fresh_offline,))
+
+    wd = jobs.watchdog()
+    assert old_offline in wd["purged_workers"]
+    rows = {r["worker_id"]: r["status"] for r in db.fetchall("SELECT worker_id, status FROM public.hub_workers")}
+    assert old_offline not in rows
+    assert rows.get(fresh_offline) == "offline"
+    assert rows.get(online) == "online"
+    assert rows.get(disabled) == "disabled"
+    assert rows.get(busy) == "offline"
+    # 审计记录
+    aud = db.fetchall("SELECT * FROM public.hub_audit_logs WHERE action = 'worker_autopurge'")
+    assert len(aud) == 1 and old_offline in (aud[0]["detail"] or {}).get("worker_ids", [])
+
+    # 阈值设为 0 = 关闭自动删除
+    settings.WORKER_PURGE_AFTER_SECONDS = 0
+    try:
+        with db.tx() as conn, db.cursor(conn) as cur:
+            cur.execute("UPDATE public.hub_workers SET last_seen_at = now() - interval '9999 seconds' WHERE worker_id = %s",
+                        (fresh_offline,))
+        wd2 = jobs.watchdog()
+        assert wd2["purged_workers"] == []
+        assert db.fetchone("SELECT worker_id FROM public.hub_workers WHERE worker_id = %s", (fresh_offline,))
+    finally:
+        settings.WORKER_PURGE_AFTER_SECONDS = keep

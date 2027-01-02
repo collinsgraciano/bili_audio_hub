@@ -51,6 +51,10 @@ def test_build_notebook_structure_compile_and_markers():
     # 引导密钥走环境变量传给子进程，不出现在命令行参数里
     assert 'env["HUB_WORKER_BOOTSTRAP_KEY"] = BOOTSTRAP_KEY' in text
     assert '"--bootstrap-key"' not in text
+    # ③ 前台运行 Worker，日志实时显示在本单元（不再重定向到后台日志文件）
+    for marker in ("前台运行", "日志实时显示", "stdout=subprocess.PIPE", "threading.Thread", "_pump"):
+        assert marker in text, marker
+    assert "stdout=lf" not in text and "start_new_session=True" in text
     # 引导密钥直接内置在第 ② 单元（个人自用），默认值已写入
     assert f'BOOTSTRAP_KEY = "{gen.DEFAULT_BOOTSTRAP_KEY}"' in text
     assert gen.DEFAULT_BOOTSTRAP_KEY in text

@@ -436,7 +436,7 @@ async function runWatchdog() {
   try {
     const r = await api('/watchdog/run', { method: 'POST' });
     const n = (r.expired_jobs || []).length;
-    toast(`看门狗执行完成：回收过期任务 ${n} 个，离线 Worker ${r.offline_workers || 0} 个，复位章节 ${r.reset_chapters || 0}`, 'ok');
+    toast(`看门狗执行完成：回收过期任务 ${n} 个，离线 Worker ${r.offline_workers || 0} 个，自动清理离线 Worker ${(r.purged_workers || []).length} 个，复位章节 ${r.reset_chapters || 0}`, 'ok');
     refresh(false);
   } catch (e) { if (e.message !== 'UNAUTHORIZED') toast('看门狗执行失败：' + e.message, 'err'); }
 }
@@ -788,7 +788,7 @@ function jobTable(jobs, inDetail) {
       <td>${j.attempt}/${j.max_attempts}</td>
       <td class="mono small">${esc(j.worker_id || '—')}</td>
       <td>${err}</td>
-      <td class="small muted">${j.next_run_at && active ? '下次 ' + fmtTimeShort(j.next_run_at) + '<br>' : ''}${fmtTimeShort(j.updated_at || j.created_at)}</td>
+      <td class="small muted">${j.status === 'queued' && j.next_run_at ? '下次 ' + fmtTimeShort(j.next_run_at) + '<br>' : ''}${fmtTimeShort(j.updated_at || j.created_at)}</td>
       <td style="white-space:nowrap">
         <button class="btn xs" onclick="showJobLogs(${j.job_id})">日志</button>
         ${retryable ? `<button class="btn xs ok" onclick="jobAction('retry', ${j.job_id}, ${inDetail ? 'true' : 'false'})">重试</button>` : ''}
@@ -877,7 +877,7 @@ async function renderWorkers(el) {
     </tr>`;
   }).join('') || '<tr><td colspan="8" class="empty">还没有 Worker 注册</td></tr>';
   el.innerHTML = `<div class="card"><h2>Worker 列表</h2>
-    <div class="sub">列：活跃任务 / 累计成功 / 累计失败；禁用后该 Worker 的令牌立即返回 401，可随时重新启用</div>
+    <div class="sub">列：活跃任务 / 累计成功 / 累计失败；禁用后该 Worker 的令牌立即返回 401，可随时重新启用；离线超过 1 小时的 Worker 由看门狗自动从列表删除（阈值见「配置中心 · Worker 离线自动删除」）</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worker ID</th><th>名称</th><th>状态</th><th>运行时</th><th>槽位</th><th>活跃/成功/失败</th><th>最近心跳</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
   </div>`;
 }

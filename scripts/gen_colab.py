@@ -6,10 +6,10 @@
   md    标题 / 使用步骤 / 多会话并行 / 常见问题
   ① 拉取最新代码 + 安装依赖   —— 每次运行都 `git fetch + reset --hard origin/main`，保证拿到 GitHub 最新代码
   ② 参数配置                  —— HUB_URL / SLOTS / 代理 / B 站 Cookie；引导密钥直接内置（环境变量 / Secrets 可覆盖）
-  ③ 启动 Worker               —— 后台进程 `python -m hub_worker --runtime colab`，日志 /content/hub_worker.log
-  ④ 查看状态与最近日志
+  ③ 启动 Worker               —— 前台运行 `python -m hub_worker --runtime colab`，日志实时显示在单元输出（同时写 /content/hub_worker.log）
+  ④ 查看最近日志
   ⑤ 更新代码并重启            —— 开发调试：push 后运行本单元即可用最新代码重启
-  ⑥ 优雅停止 Worker（drain）
+  ⑥ 停止遗留 Worker（drain）
 
 用法：
     python scripts/gen_colab.py                    # 生成 + 校验 + 写文件
@@ -54,11 +54,13 @@ Colab 只做**执行面**：拉取 Hub 任务 → 只下音频 → DeepFilter �
 1. 引导密钥 `HUB_WORKER_BOOTSTRAP_KEY` 已**直接内置**在第 ② 单元（`BOOTSTRAP_KEY = "..."`，个人自用不怕泄漏）；
    如需临时覆盖，设置环境变量 `HUB_WORKER_BOOTSTRAP_KEY` 或 Colab Secrets 即可（环境变量 / Secret 优先于内置值）。
 2. `运行时 → 全部运行`（或依次运行 ① → ② → ③）。
-3. 看第 ④ 单元日志：出现 `online hub=... worker_id=colab-xxxxxxxx` 即已上线；Hub 管理台「Worker」页可见 `online`。
-4. **更新 / 调试**：代码改动 push 到 GitHub `main` 后，直接运行第 ⑤ 单元「更新代码并重启」——
+3. 第 ③ 单元**前台运行** Worker，注册 / 心跳 / 认领 / 下载 / 上传等日志**实时显示在该单元输出**（同时写入 `/content/hub_worker.log`）；
+   出现 `online hub=... worker_id=colab-xxxxxxxx` 即已上线；Hub 管理台「Worker」页可见 `online`。
+4. **停止**：第 ③ 单元保持运行中（日志在滚动），要停就在该单元点「停止 / 中断执行」（会向 Worker 发 SIGINT 等当前任务收尾）；Worker 退出后该单元会打印退出码。
+5. **更新 / 调试**：代码改动 push 到 GitHub `main` 后，先停止第 ③ 单元，再运行第 ⑤ 单元「更新代码并重启」——
    第 ① 单元每次运行都会 `git fetch --depth 1 origin main` + `git reset --hard FETCH_HEAD` **强制同步最新代码**，
    因此每次重跑笔记本（或单独运行 ① → ⑤）拿到的都是 GitHub 上的最新版本。
-5. 结束：运行第 ⑥ 单元优雅停止（等当前任务收尾后退出）。
+6. 第 ⑥ 单元用于清理后台残留 Worker 进程（正常前台运行无需使用）。
 
 ## 多个 Colab 会话并行
 同一个 `HUB_WORKER_BOOTSTRAP_KEY` 可在多个 Colab（不同 Google 账号 / 运行时）同时运行，各自注册为独立 Worker；
@@ -176,8 +178,8 @@ except Exception as e:
     print("[警告] Hub 暂不可达（请检查 HUB_URL / 网络）:", e)
 '''
 
-CELL_START = '''# ③ 启动 Worker（后台进程；日志写入 /content/hub_worker.log，关闭本页不影响运行）
-import os, signal, subprocess, sys, time
+CELL_START = '''# ③ 启动 Worker（前台运行：日志实时显示在本单元输出，同时写入 /content/hub_worker.log）
+import os, signal, subprocess, sys, threading, time
 
 def worker_pid():
     try:
@@ -206,7 +208,7 @@ def tail_log(n=30):
         return "(暂无日志)"
 
 def stop_worker(timeout=90):
-    """优雅停止：SIGINT 触发 Worker drain（等当前任务收尾），超时再强制结束。"""
+    """优雅停止遗留的 Worker 进程（后台残留 / 上次未退出）：SIGINT 触发 drain（等当前任务收尾），超时再强制结束。"""
     pid = worker_pid()
     if not pid:
         _clear_pid()
@@ -233,11 +235,20 @@ def stop_worker(timeout=90):
     print("[stop] 超时未收尾，已强制结束 pid=%s" % pid)
     return True
 
-def start_worker(wait=8):
-    pid = worker_pid()
-    if pid:
-        print("[start] Worker 已在运行 pid=%s；如需重启请先 stop_worker() 或运行第 ⑤ 单元" % pid)
-        return pid
+def _pump(stream, logf):
+    """Worker 输出 → 实时打印到本单元输出，同时追加写入日志文件。"""
+    for line in iter(stream.readline, ""):
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        try:
+            logf.write(line)
+            logf.flush()
+        except Exception:
+            pass
+
+def start_worker():
+    if worker_pid():
+        stop_worker()
     cmd = [sys.executable, "-u", "-m", "hub_worker",
            "--hub", HUB_URL,
            "--slots", str(SLOTS), "--runtime", "colab",
@@ -258,22 +269,57 @@ def start_worker(wait=8):
     env["BILI_PROXY"] = BILI_PROXY or ""
     env["BILI_COOKIE"] = BILI_COOKIE or ""
     os.makedirs(TMP_DIR, exist_ok=True)
-    with open(LOG_FILE, "ab") as lf:
-        lf.write(("\\n===== start %s =====\\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode("utf-8"))
-        p = subprocess.Popen(cmd, cwd=CODE_DIR, env=env, stdin=subprocess.DEVNULL,
-                             stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+    logf = open(LOG_FILE, "a", encoding="utf-8", errors="replace")
+    logf.write("\\n===== start %s =====\\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    logf.flush()
+    p = subprocess.Popen(cmd, cwd=CODE_DIR, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, bufsize=1, encoding="utf-8", errors="replace",
+                         start_new_session=True)
     with open(PID_FILE, "w", encoding="utf-8") as f:
         f.write(str(p.pid))
-    print("[start] Worker pid=%s 日志=%s" % (p.pid, LOG_FILE))
-    time.sleep(wait)
+    print("[start] Worker pid=%s 已启动（前台运行，日志实时显示；同时写入 %s）" % (p.pid, LOG_FILE), flush=True)
+    print("[start] 停止：本单元运行中点击「停止 / 中断执行」；Worker 退出后本单元显示退出码", flush=True)
+    print("-" * 60, flush=True)
+    reader = threading.Thread(target=_pump, args=(p.stdout, logf), daemon=True)
+    reader.start()
+    try:
+        rc = p.wait()
+    except KeyboardInterrupt:
+        print("\\n[stop] 收到中断，向 Worker(pid=%s) 发送 SIGINT（等当前任务收尾，最长 90s）..." % p.pid, flush=True)
+        try:
+            os.kill(p.pid, signal.SIGINT)
+        except OSError:
+            pass
+        try:
+            rc = p.wait(timeout=90)
+        except KeyboardInterrupt:
+            try:
+                os.kill(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            rc = p.wait()
+        except subprocess.TimeoutExpired:
+            try:
+                os.kill(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            rc = p.wait()
+    finally:
+        reader.join(timeout=5)
+        try:
+            logf.close()
+        except Exception:
+            pass
+        _clear_pid()
     print("-" * 60)
-    print(tail_log(25))
-    return p.pid
+    print("[exit] Worker 已退出 rc=%s；要重新启动请再次运行本单元（或第 ⑤ 单元）" % rc)
+    return rc
 
 start_worker()
 '''
 
-CELL_STATUS = '''# ④ 查看状态与最近日志（可反复运行，不影响 Worker）
+CELL_STATUS = '''# ④ 查看最近日志（Worker 在前台运行时日志直接显示在第 ③ 单元；本单元用于退出后回看尾日志，可反复运行）
 import os
 
 pid = worker_pid()
@@ -284,14 +330,15 @@ print(tail_log(40))
 '''
 
 CELL_UPDATE = '''# ⑤ 更新代码并重启（开发调试：改完代码 push 到 GitHub 后运行本单元，即用最新代码重启 Worker）
-# 顺序：优雅停止旧 Worker → 拉取 GitHub 最新代码 → 安装依赖 → 重新启动（参数沿用第 ② 单元）
+# 顺序：（如仍有遗留 Worker 先优雅停止）→ 拉取 GitHub 最新代码 → 安装依赖 → 前台启动（参数沿用第 ② 单元）
 stop_worker()
 pull_latest_code()
 install_deps()
 start_worker()
 '''
 
-CELL_STOP = '''# ⑥ 停止 Worker（优雅退出：等待当前任务收尾后退出；也用于调试结束）
+CELL_STOP = '''# ⑥ 停止遗留 Worker（优雅退出：等待当前任务收尾后退出）
+# 正常情况下 Worker 在第 ③ 单元前台运行，停止它只需在该单元运行时点「停止 / 中断执行」；本单元用于清理后台残留进程
 stop_worker()
 '''
 
