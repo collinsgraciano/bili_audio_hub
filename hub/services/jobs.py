@@ -610,6 +610,40 @@ def requeue_job(job_id: int, actor: str = "admin") -> dict:
     return {"ok": True, "job_id": int(job_id), "book_id": r["book_id"], "chapter_id": r["chapter_id"], "book": agg}
 
 
+def abandon(job_id: int, worker_id: str, attempt: int) -> dict:
+    """Worker 主动释放租约（drain / 停机 / 中断）。
+
+    与看门狗回收不同：任务立即回到 queued 且不退避、**不消耗尝试次数**（attempt 回退 1，
+    下次认领仍是原编号），章节退回 pending。被释放后旧 Worker 的 progress/report 都会 409 LEASE_LOST（fencing）。
+    """
+    job_id, attempt = int(job_id), int(attempt)
+    with db.tx() as conn, db.cursor(conn) as cur:
+        job = _fence(cur, job_id, worker_id, attempt)
+        cur.execute("""
+            UPDATE public.hub_jobs
+            SET status = 'queued', worker_id = NULL, claimed_at = NULL, heartbeat_at = NULL,
+                lease_expires_at = NULL, attempt = GREATEST(attempt - 1, 0),
+                next_run_at = now(), error_stage = NULL, error_code = NULL, error_message = NULL,
+                updated_at = now()
+            WHERE job_id = %s
+        """, (job_id,))
+        cur.execute("""
+            UPDATE public.audiobook_chapters SET
+                upload_status = CASE WHEN upload_status = 'uploaded' THEN 'uploaded' ELSE 'pending' END,
+                hf_status = CASE WHEN hf_status = 'uploaded' THEN 'uploaded' ELSE 'pending' END,
+                stage = NULL, worker_id = NULL, claimed_at = NULL, updated_at = now()
+            WHERE book_id = %s AND chapter_id = %s
+        """, (job["book_id"], job["chapter_id"]))
+        cur.execute("""
+            INSERT INTO public.hub_job_logs (job_id, worker_id, attempt, level, stage, message)
+            VALUES (%s, %s, %s, 'INFO', 'abandon', %s)
+        """, (job_id, worker_id, attempt, "worker released lease (drain) -> queued"))
+        agg = books_svc.refresh_book(cur, job["book_id"])
+        add_audit(cur, f"worker:{worker_id}", "job_abandon", "job", str(job_id), book_id=job["book_id"],
+                  detail={"chapter_id": job["chapter_id"], "attempt": attempt})
+    return {"ok": True, "job": {"status": "queued"}, "book": agg}
+
+
 def cancel_job(job_id: int, actor: str = "admin") -> dict:
     with db.tx() as conn, db.cursor(conn) as cur:
         cur.execute("""

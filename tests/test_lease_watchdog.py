@@ -101,6 +101,33 @@ def test_expired_lease_watchdog_requeues_then_second_worker_resumes():
     assert ch2["attempt_count"] == 2
 
 
+def test_abandon_releases_lease_immediately_without_burning_attempt():
+    """Worker 主动释放租约（drain/中断）：立即回队列、不退避、不消耗尝试次数，旧 Worker 被 fencing。"""
+    probe.import_video("BV1LEASE0006", client=FakeViewClient(pages=1))
+    w1, w2 = _reg("ab-1"), _reg("ab-2")
+    j = jobs.claim(w1, 1)[0]
+    jid = j["job_id"]
+    assert j["attempt"] == 1
+    res = jobs.abandon(jid, w1, 1)
+    assert res["ok"] is True
+    row = db.fetchone("SELECT * FROM public.hub_jobs WHERE job_id = %s", (jid,))
+    assert row["status"] == "queued" and row["worker_id"] is None
+    assert row["lease_expires_at"] is None and row["heartbeat_at"] is None
+    assert row["attempt"] == 0, "主动释放不消耗尝试次数"
+    ch = db.fetchone("SELECT upload_status, stage, worker_id FROM public.audiobook_chapters WHERE book_id = %s AND chapter_id = %s",
+                     (j["book_id"], j["chapter_id"]))
+    assert ch["upload_status"] == "pending" and ch["stage"] is None and ch["worker_id"] is None
+    # 旧 Worker 已被 fencing
+    with pytest.raises(ApiError) as ei:
+        jobs.progress(jid, w1, 1, "df", 50)
+    assert ei.value.status == 409 and ei.value.code == "LEASE_LOST"
+    # 另一个 Worker 立刻可领（无需等退避），attempt 仍是 1
+    j2 = jobs.claim(w2, 1)[0]
+    assert j2["job_id"] == jid and j2["attempt"] == 1
+    logs = db.fetchall("SELECT * FROM public.hub_job_logs WHERE job_id = %s AND stage = 'abandon'", (jid,))
+    assert len(logs) == 1 and "released lease" in logs[0]["message"]
+
+
 def test_watchdog_dead_after_max_attempts():
     probe.import_video("BV1LEASE0003", client=FakeViewClient(pages=1))
     w1 = _reg("dead-1")

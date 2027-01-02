@@ -132,7 +132,7 @@ import os, socket
 
 HUB_URL = __HUB_URL__          # Hub 地址（不要以 / 结尾）
 BOOTSTRAP_KEY = __BOOTSTRAP_KEY__  # Worker 引导密钥（直接内置；环境变量 / Colab Secrets 可覆盖）
-SLOTS = 2                       # 并发槽位数（免费 Colab 建议 1~2，Pro 可 2~4）
+SLOTS = 1                       # 并发槽位数（DF 是 CPU 密集型：免费 Colab 2 vCPU 建议 1，开 2 只会互相拖慢一倍；Pro 可 2）
 MAX_JOBS = 0                    # 完成 N 个任务后自动退出（0=常驻；调试可设 1）
 IDLE_EXIT = 0                   # 连续 N 次无任务后退出（0=常驻；调试可设 2~3）
 DISPLAY_NAME = ""               # 留空自动生成 colab-<主机名后 6 位>
@@ -208,13 +208,13 @@ def tail_log(n=30):
         return "(暂无日志)"
 
 def stop_worker(timeout=90):
-    """优雅停止遗留的 Worker 进程（后台残留 / 上次未退出）：SIGINT 触发 drain（等当前任务收尾），超时再强制结束。"""
+    """优雅停止遗留的 Worker 进程（后台残留 / 上次未退出）：SIGINT 触发 drain（主动释放租约 + 取消在跑任务），超时再强制结束。"""
     pid = worker_pid()
     if not pid:
         _clear_pid()
         print("[stop] 没有正在运行的 Worker")
         return False
-    print("[stop] 向 pid=%s 发送 SIGINT（等待当前任务收尾，最长 %ss）" % (pid, timeout))
+    print("[stop] 向 pid=%s 发送 SIGINT（释放租约并取消在跑任务，最长等 %ss 收尾）" % (pid, timeout))
     try:
         os.kill(pid, signal.SIGINT)
     except OSError:
@@ -286,7 +286,7 @@ def start_worker():
     try:
         rc = p.wait()
     except KeyboardInterrupt:
-        print("\\n[stop] 收到中断，向 Worker(pid=%s) 发送 SIGINT（等当前任务收尾，最长 90s）..." % p.pid, flush=True)
+        print("\\n[stop] 收到中断，向 Worker(pid=%s) 发送 SIGINT（立即释放租约、取消在跑任务，最长等 90s 收尾）..." % p.pid, flush=True)
         try:
             os.kill(p.pid, signal.SIGINT)
         except OSError:

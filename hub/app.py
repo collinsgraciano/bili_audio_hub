@@ -180,6 +180,14 @@ def w_log(job_id: int, body: dict = Body(...), x_worker_key: str = Header(defaul
                         body.get("stage"), body.get("message") or "")
 
 
+@worker.post("/jobs/{job_id}/abandon")
+def w_abandon(job_id: int, body: dict = Body(...), x_worker_key: str = Header(default="")):
+    """Worker 主动释放租约（drain/停机）：立即回队列、不消耗尝试次数。"""
+    worker_id = str(body.get("worker_id") or "")
+    workers_svc.auth_worker(worker_id, x_worker_key)
+    return db.jsonable(jobs_svc.abandon(job_id, worker_id, int(body.get("attempt") or 0)))
+
+
 @worker.post("/jobs/{job_id}/split")
 def w_split(job_id: int, body: dict = Body(...), x_worker_key: str = Header(default="")):
     worker_id = str(body.get("worker_id") or "")

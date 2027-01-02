@@ -8,9 +8,14 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
+
+_PCT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 
 
 class AudioError(RuntimeError):
@@ -73,17 +78,104 @@ def to_wav(src: str, wav: str, ffmpeg_bin: str = "ffmpeg"):
         raise AudioError("ENCODE_FAILED", "wav 转码失败")
 
 
-def run_deepfilter(wav: str, out_dir: str, df_bin: str):
+def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
+                   progress=None, cancel: threading.Event | None = None):
+    """跑 DeepFilterNet（`<df_bin> <wav> --output-dir <out_dir>`）。
+
+    - 流式读取 df 输出（stdout/stderr 合并），解析其中的百分比并回调 progress(0.0~1.0)，
+      让 Worker 在长时间降噪期间也能持续上报进度（管理台不再长时间停在 32% 像卡死）；
+      注意：df 用 `\\r` 刷新同一行进度条，按 `\\r`/`\\n` 切分才能及时拿到百分比。
+    - timeout 到期 / cancel 置位时杀掉子进程，分别抛 CMD_TIMEOUT / CANCELLED。
+    """
     os.makedirs(out_dir, exist_ok=True)
-    p = subprocess.run([df_bin, wav, "--output-dir", out_dir], capture_output=True, text=True, timeout=3600)
-    if p.returncode != 0:
-        raise AudioError("DF_FAILED", f"DeepFilter 失败({p.returncode}): {p.stderr.strip()[:300]}")
+    cmd = [df_bin, wav, "--output-dir", out_dir]
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+    except FileNotFoundError:
+        raise AudioError("DF_UNAVAILABLE", f"DeepFilter 二进制不存在: {df_bin}")
+    last = [-1.0]
+    tail: list[str] = []
+
+    def _emit(pct: float):
+        if not progress:
+            return
+        pct = max(0.0, min(1.0, pct))
+        if pct - last[0] >= 0.005 or (pct >= 1.0 and last[0] < 1.0):
+            last[0] = pct
+            try:
+                progress(pct)
+            except Exception:  # noqa: BLE001  进度回调失败不影响降噪
+                pass
+
+    def _reader():
+        fd = p.stdout.fileno() if p.stdout is not None else None
+        buf = ""
+        try:
+            while fd is not None:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk.decode("utf-8", errors="replace")
+                parts = re.split(r"[\r\n]+", buf)
+                buf = parts.pop()
+                for seg in parts:
+                    seg = seg.strip()
+                    if not seg:
+                        continue
+                    tail.append(seg)
+                    del tail[:-20]
+                    m = _PCT_RE.search(seg)
+                    if m:
+                        _emit(float(m.group(1)) / 100.0)
+        except Exception:  # noqa: BLE001  子进程被杀/管道关闭
+            pass
+        finally:
+            if buf.strip() and _PCT_RE.search(buf):
+                _emit(float(_PCT_RE.search(buf).group(1)) / 100.0)
+            try:
+                p.stdout.close()
+            except Exception:
+                pass
+
+    rd = threading.Thread(target=_reader, name="df-out", daemon=True)
+    rd.start()
+    rc = None
+    try:
+        deadline = time.time() + float(timeout or 3600)
+        while True:
+            if cancel is not None and cancel.is_set():
+                p.kill()
+                raise AudioError("CANCELLED", "DeepFilter 已取消（worker drain）")
+            remain = deadline - time.time()
+            if remain <= 0:
+                p.kill()
+                raise AudioError("CMD_TIMEOUT", f"命令超时: {' '.join(map(str, cmd[:3]))}")
+            try:
+                rc = p.wait(timeout=min(1.0, remain))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if rc is None:
+            try:
+                p.kill()
+            except Exception:
+                pass
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                pass
+        rd.join(timeout=3)
+    if rc != 0:
+        detail = " | ".join(tail[-5:])[:300]
+        raise AudioError("DF_FAILED", f"DeepFilter 失败({rc}): {detail}")
     base = os.path.splitext(os.path.basename(wav))[0]
     outs = [f for f in glob.glob(os.path.join(out_dir, "*.wav")) if not os.path.basename(f).startswith(base)]
     if not outs:
         outs = glob.glob(os.path.join(out_dir, "*.wav"))
     if not outs:
         raise AudioError("DF_FAILED", "DeepFilter 未生成输出文件")
+    _emit(1.0)
     return outs[0]
 
 
@@ -95,10 +187,12 @@ def wav_to_mp3(wav: str, mp3: str, ffmpeg_bin: str = "ffmpeg", bitrate: str = "6
 
 
 def process(input_media: str, work_dir: str, df_bin: str = "", ffmpeg_bin: str = "ffmpeg",
-            use_df: bool = True, bitrate: str = "64k") -> dict:
+            use_df: bool = True, bitrate: str = "64k", df_timeout: float = 3600,
+            progress=None, cancel: threading.Event | None = None) -> dict:
     """输入音频流文件（m4a/webm 等）→ 输出 work_dir/output.mp3。
 
     use_df=True 时必须真正跑过 DeepFilter（DF 不可用/失败抛 AudioError，不上传未降噪音频）。
+    progress(pct) 透传给 run_deepfilter（DF 百分比 0.0~1.0）；cancel 置位时尽快终止 DF。
     """
     os.makedirs(work_dir, exist_ok=True)
     out_mp3 = os.path.join(work_dir, "output.mp3")
@@ -111,7 +205,7 @@ def process(input_media: str, work_dir: str, df_bin: str = "", ffmpeg_bin: str =
     wav_in = os.path.join(work_dir, "input.wav")
     df_dir = os.path.join(work_dir, "df_out")
     to_wav(input_media, wav_in, ffmpeg_bin=ffmpeg_bin)
-    denoised = run_deepfilter(wav_in, df_dir, df_bin)
+    denoised = run_deepfilter(wav_in, df_dir, df_bin, timeout=df_timeout, progress=progress, cancel=cancel)
     wav_to_mp3(denoised, out_mp3, ffmpeg_bin=ffmpeg_bin, bitrate=bitrate)
     return {"path": out_mp3, "df_applied": True, "df_out": denoised}
 

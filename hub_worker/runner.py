@@ -68,6 +68,9 @@ class Worker:
         self.client = HubClient(self.hub_url)
         self.worker_id = ""
         self.stop = threading.Event()
+        # 心跳只在 _hb_stop 置位后停（槽位线程全部退出才算收尾完成）；stop 只表示「不再领新任务」，
+        # 收到 SIGINT 进入 drain 时仍要继续续租，避免「心跳停了但 DF 还在跑」→ 租约 180s 后被回收重做。
+        self._hb_stop = threading.Event()
         self._lock = threading.Lock()
         self._active: dict[int, dict] = {}
         self.jobs_done = 0
@@ -86,6 +89,7 @@ class Worker:
         self.heartbeat_interval = 15.0
         self.lease_seconds = 180
         self.job_timeout = 3600
+        self.df_timeout = 5400
 
     # ────────────────────────── 基础设施 ──────────────────────────
     def _log(self, msg: str):
@@ -127,7 +131,8 @@ class Worker:
         self.max_download_mb = int(lim.get("max_download_mb") or 4096)
         self.lease_seconds = int(cfg.get("lease_seconds") or reg.get("lease_seconds") or 180)
         self.heartbeat_interval = max(2.0, float(self.heartbeat_override or cfg.get("heartbeat_seconds") or 30))
-        self.job_timeout = int(self.job_timeout_override or lim.get("job_timeout_seconds") or 3600)
+        self.job_timeout = int(self.job_timeout_override or lim.get("job_timeout_seconds") or 7200)
+        self.df_timeout = float(lim.get("df_timeout_seconds") or 5400)
         self.tmp_root.mkdir(parents=True, exist_ok=True)
         self.audit_dir.mkdir(parents=True, exist_ok=True)
 
@@ -149,19 +154,41 @@ class Worker:
                 for t in threads:
                     t.join(timeout=0.5)
         except KeyboardInterrupt:
-            self._log("interrupt -> drain (等待当前任务收尾)")
+            # drain：先主动释放租约并取消在跑的本地任务（DF 子进程会被杀），期间心跳线程继续续租直到槽位收尾
+            self._log("interrupt -> drain（释放租约 + 取消在跑任务，等待槽位收尾）")
             self.stop.set()
+            self._abandon_active()
             for t in threads:
-                t.join(timeout=60)
+                t.join(timeout=15)
+                if t.is_alive():
+                    self._log(f"drain timeout: {t.name} 仍在运行，退出时一并结束（租约已释放）")
         self.stop.set()
+        self._hb_stop.set()
         self._log(f"stopped worker={self.worker_id} jobs_done={self.jobs_done}")
         return self.jobs_done
+
+    def _abandon_active(self):
+        """中断/停机：取消本地 DF 等子进程，并向 Hub 主动释放当前任务租约（立即回队列，不消耗尝试次数）。"""
+        with self._lock:
+            items = list(self._active.items())
+        for _jid, st in items:
+            ev = st.get("cancel")
+            if ev is not None:
+                ev.set()
+        for jid, st in items:
+            try:
+                self.client.abandon(jid, int(st["attempt"]))
+                self._log(f"JOB {jid} abandon -> lease released")
+            except LeaseLost:
+                pass
+            except HubError as e:
+                self._log(f"JOB {jid} abandon error: {e}")
 
     def _stats(self) -> dict:
         return {"total_jobs": self.jobs_done, "success_jobs": self.jobs_done, "failed_jobs": 0}
 
     def _heartbeat_loop(self):
-        while not self.stop.wait(self.heartbeat_interval):
+        while not self._hb_stop.wait(self.heartbeat_interval):
             with self._lock:
                 running = [{"job_id": jid, "attempt": v["attempt"], "stage": v.get("stage"), "percent": v.get("percent")}
                            for jid, v in self._active.items()]
@@ -215,14 +242,14 @@ class Worker:
         if not quiet or now - st.get("last_push", 0) >= 2.0:
             st["last_push"] = now
             try:
+                # note 由 progress 在同一事务里写进 hub_job_logs（jobs.progress），不再额外调 client.log，
+                # 否则每条阶段日志都会落两条（此前 claimed / download bvid / df start 均为成对重复）。
                 self.client.progress(job["job_id"], st["attempt"], stage, st["percent"], note=note)
             except LeaseLost:
                 st["lease_lost"].set()
                 raise
             except HubError as e:
                 self._log(f"progress error job={job['job_id']}: {e}")
-        if note:
-            self.client.log(job["job_id"], st["attempt"], "INFO", stage, note)
 
     def _check_lease(self, st: dict):
         if st["lease_lost"].is_set():
@@ -265,7 +292,8 @@ class Worker:
     def _process(self, job: dict):
         job_id, attempt = int(job["job_id"]), int(job["attempt"])
         st = {"attempt": attempt, "stage": "start", "percent": 0.0,
-              "lease_lost": threading.Event(), "last_push": 0.0, "t0": time.time()}
+              "lease_lost": threading.Event(), "cancel": threading.Event(),
+              "last_push": 0.0, "t0": time.time()}
         with self._lock:
             self._active[job_id] = st
         tmp = self.tmp_root / f"job_{job_id}"
@@ -344,13 +372,26 @@ class Worker:
 
         # ── 2. DeepFilter → mp3 ──
         self._check_lease(st)
-        self._stage(job, st, "df", 32, note=f"df start bin={os.path.basename(self.df_bin or '')}")
+        self._stage(job, st, "df", 32,
+                    note=f"df start bin={os.path.basename(self.df_bin or '')} timeout={int(self.df_timeout)}s")
         if self.df_required and (not self.df_bin or not os.path.exists(self.df_bin)):
             raise JobFailed("fatal", "df", "DF_UNAVAILABLE", f"DeepFilter 不可用: {self.df_bin!r}")
         try:
+            def _df_progress(p: float):
+                # DF 百分比 0..1 → df 阶段 32%~75%；顺带在心跳已判定租约丢失时取消 DF，避免白算
+                try:
+                    self._stage(job, st, "df", 32 + 43.0 * p, quiet=True)
+                finally:
+                    if st["lease_lost"].is_set():
+                        st["cancel"].set()
+
             proc = audio.process(src, str(tmp), df_bin=self.df_bin, ffmpeg_bin=self.ffmpeg,
-                                 use_df=True, bitrate=self.bitrate)
+                                 use_df=True, bitrate=self.bitrate, df_timeout=self.df_timeout,
+                                 progress=_df_progress, cancel=st.get("cancel"))
         except audio.AudioError as e:
+            if e.code == "CANCELLED":
+                st["lease_lost"].set()
+                raise LeaseLost(409, "LEASE_LOST", "worker drain：本地 DF 已取消（租约已主动释放）")
             raise JobFailed("fatal" if e.code == "DF_UNAVAILABLE" else "retryable", "df", e.code, e.message[:300])
         mp3 = proc["path"]
         self._record(audit, "after_df", tmp)
@@ -462,7 +503,8 @@ class Worker:
                 continue
             seg = segs[seg_no - 1]
             sst = {"attempt": int(sj["attempt"]), "stage": "start", "percent": 0.0,
-                   "lease_lost": threading.Event(), "last_push": 0.0, "t0": time.time()}
+                   "lease_lost": threading.Event(), "cancel": threading.Event(),
+                   "last_push": 0.0, "t0": time.time()}
             with self._lock:
                 self._active[int(sj["job_id"])] = sst
             try:

@@ -97,6 +97,12 @@ class HubClient:
         except HubError:
             pass  # 日志失败不影响主流程
 
+    def abandon(self, job_id: int, attempt: int) -> dict:
+        """主动释放租约（drain/停机）：任务立即回队列、不消耗尝试次数。"""
+        return self._call("POST", f"/api/worker/jobs/{int(job_id)}/abandon", json_body={
+            "worker_id": self.worker_id, "attempt": int(attempt),
+        }, timeout=15)
+
     def split(self, job_id: int, attempt: int, seg_count: int, segments: list[dict]) -> dict:
         return self._call("POST", f"/api/worker/jobs/{int(job_id)}/split", json_body={
             "worker_id": self.worker_id, "attempt": int(attempt),

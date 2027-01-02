@@ -97,7 +97,10 @@ SEG_TARGET_SECONDS = env_int("SEG_TARGET_SECONDS", 3600)
 TG_SPLIT_THRESHOLD_MB = env_int("TG_SPLIT_THRESHOLD_MB", 45)
 TG_SPLIT_THRESHOLD_SECONDS = env_int("TG_SPLIT_THRESHOLD_SECONDS", 5400)
 DF_REQUIRED = env_bool("DF_REQUIRED", True)
-JOB_TIMEOUT_SECONDS = env_int("JOB_TIMEOUT_SECONDS", 3600)
+# 单章降噪（DeepFilter）超时：一章 ~6600s 音频在 Colab 上可能要降噪几十分钟，必须明显大于 1800s；
+# 同时应小于 JOB_TIMEOUT_SECONDS（DF 超时会按 retryable 重试）
+DF_TIMEOUT_SECONDS = env_int("DF_TIMEOUT_SECONDS", 5400)
+JOB_TIMEOUT_SECONDS = env_int("JOB_TIMEOUT_SECONDS", 7200)
 MAX_DOWNLOAD_MB = env_int("MAX_DOWNLOAD_MB", 4096)
 
 TG_CHAT_ID = env("TG_CHAT_ID", "")
@@ -145,6 +148,7 @@ def worker_config() -> dict:
             "max_download_mb": MAX_DOWNLOAD_MB,
             "bitrate": AUDIO_BITRATE,
             "df_required": DF_REQUIRED,
+            "df_timeout_seconds": DF_TIMEOUT_SECONDS,
             "job_timeout_seconds": JOB_TIMEOUT_SECONDS,
             "max_split_segments": MAX_SPLIT_SEGMENTS,
         },
