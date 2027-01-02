@@ -395,7 +395,10 @@ class Worker:
             raise JobFailed("fatal" if e.code == "DF_UNAVAILABLE" else "retryable", "df", e.code, e.message[:300])
         mp3 = proc["path"]
         self._record(audit, "after_df", tmp)
-        self._stage(job, st, "df", 75)
+        rtf = proc.get("df_rtf")
+        self._stage(job, st, "df", 75, note=(
+            f"df done rtf={rtf} audio={int(proc.get('df_audio_seconds') or 0)}s df={proc.get('df_seconds')}s"
+            if rtf else None))
         try:
             oinfo = audio.verify_audio(mp3, expected_duration=job.get("duration") or None, ffprobe_bin=self.ffprobe)
         except audio.AudioError as e:
@@ -404,7 +407,7 @@ class Worker:
         size = int(oinfo["size"])
         if size > self.max_download_mb * 1024 * 1024:
             raise JobFailed("fatal", "df", "AUDIO_INVALID", f"成品过大 {size} bytes")
-        self._log(f"JOB {job_id} df done dur={total_dur:.1f}s size={size} df_applied={proc.get('df_applied')}")
+        self._log(f"JOB {job_id} df done dur={total_dur:.1f}s size={size} df_applied={proc.get('df_applied')} rtf={rtf}")
 
         # ── 3. 超限切片（确定性边界）──
         if int(job.get("seg_count") or 1) <= 1 and (size > self.split_mb * 1024 * 1024 or total_dur > self.split_seconds):

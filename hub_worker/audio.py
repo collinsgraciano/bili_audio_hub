@@ -14,8 +14,38 @@ import subprocess
 import tempfile
 import threading
 import time
+import wave
 
 _PCT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+
+# DeepFilterNet 0.5.6 的 deep-filter CLI 默认完全静默（enhance_wav.rs 里没有任何进度输出，
+# `-v` 也只在处理完一个文件后打一行 RTF），且推理单线程（进程 Threads=1，恒定约 1 个核）。
+# 所以 DF 阶段进度用「已耗时 / 预计耗时」估算：预计耗时 = 音频时长 × RTF 估计值。
+# 实测 RTF：免费 Colab 2 vCPU ≈ 0.52，普通桌面 CPU ≈ 0.12；每次跑完用实测 RTF 做 EMA 校正，
+# 同一 Worker 进程后续任务会越来越准（估快了最多停在 95%，等真正完成再跳 100%）。
+_DF_RTF_EST = 0.5
+_DF_RTF_LOCK = threading.Lock()
+
+
+def _wav_seconds(path: str) -> float:
+    try:
+        with wave.open(path, "rb") as w:
+            sr = w.getframerate() or 0
+            return (w.getnframes() / float(sr)) if sr else 0.0
+    except Exception:  # noqa: BLE001  非 wav / 坏文件 → 无法估算
+        return 0.0
+
+
+def _df_rtf_est() -> float:
+    with _DF_RTF_LOCK:
+        return _DF_RTF_EST
+
+
+def _update_df_rtf(obs: float):
+    global _DF_RTF_EST
+    obs = max(0.02, min(5.0, float(obs)))
+    with _DF_RTF_LOCK:
+        _DF_RTF_EST = round(0.7 * _DF_RTF_EST + 0.3 * obs, 4)
 
 
 class AudioError(RuntimeError):
@@ -79,13 +109,15 @@ def to_wav(src: str, wav: str, ffmpeg_bin: str = "ffmpeg"):
 
 
 def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
-                   progress=None, cancel: threading.Event | None = None):
+                   progress=None, cancel: threading.Event | None = None,
+                   est_rtf: float | None = None):
     """跑 DeepFilterNet（`<df_bin> <wav> --output-dir <out_dir>`）。
 
-    - 流式读取 df 输出（stdout/stderr 合并），解析其中的百分比并回调 progress(0.0~1.0)，
-      让 Worker 在长时间降噪期间也能持续上报进度（管理台不再长时间停在 32% 像卡死）；
-      注意：df 用 `\\r` 刷新同一行进度条，按 `\\r`/`\\n` 切分才能及时拿到百分比。
-    - timeout 到期 / cancel 置位时杀掉子进程，分别抛 CMD_TIMEOUT / CANCELLED。
+    进度回调 progress(0.0~1.0) 有两个来源：
+    - 若 df 往输出里打百分比（`\\r`/`\\n` 刷新，按行切分解析）就用真实百分比；
+    - 真实 df CLI 默认静默、不打任何进度，此时用「已耗时 / (wav 时长 × RTF 估计)」估算（上限 0.95），
+      让 Worker 在几十分钟的降噪期间也能持续上报进度（管理台不再长时间停在 32% 像卡死）。
+    timeout 到期 / cancel 置位时杀掉子进程，分别抛 CMD_TIMEOUT / CANCELLED。
     """
     os.makedirs(out_dir, exist_ok=True)
     cmd = [df_bin, wav, "--output-dir", out_dir]
@@ -93,19 +125,31 @@ def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
     except FileNotFoundError:
         raise AudioError("DF_UNAVAILABLE", f"DeepFilter 二进制不存在: {df_bin}")
+    t_start = time.time()
+    audio_sec = _wav_seconds(wav)
+    rtf = float(est_rtf) if est_rtf else _df_rtf_est()
+    est_total = max(1.0, audio_sec * rtf) if audio_sec > 0 else 0.0
     last = [-1.0]
+    seen_real = [False]
+    lock = threading.Lock()
     tail: list[str] = []
 
     def _emit(pct: float):
         if not progress:
             return
         pct = max(0.0, min(1.0, pct))
-        if pct - last[0] >= 0.005 or (pct >= 1.0 and last[0] < 1.0):
+        with lock:
+            if not (pct - last[0] >= 0.005 or (pct >= 1.0 and last[0] < 1.0)):
+                return
             last[0] = pct
-            try:
-                progress(pct)
-            except Exception:  # noqa: BLE001  进度回调失败不影响降噪
-                pass
+        try:
+            progress(pct)
+        except Exception:  # noqa: BLE001  进度回调失败不影响降噪
+            pass
+
+    def _emit_estimate():
+        if est_total > 0 and not seen_real[0]:
+            _emit(min(0.95, (time.time() - t_start) / est_total))
 
     def _reader():
         fd = p.stdout.fileno() if p.stdout is not None else None
@@ -126,11 +170,13 @@ def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
                     del tail[:-20]
                     m = _PCT_RE.search(seg)
                     if m:
+                        seen_real[0] = True
                         _emit(float(m.group(1)) / 100.0)
         except Exception:  # noqa: BLE001  子进程被杀/管道关闭
             pass
         finally:
             if buf.strip() and _PCT_RE.search(buf):
+                seen_real[0] = True
                 _emit(float(_PCT_RE.search(buf).group(1)) / 100.0)
             try:
                 p.stdout.close()
@@ -141,7 +187,7 @@ def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
     rd.start()
     rc = None
     try:
-        deadline = time.time() + float(timeout or 3600)
+        deadline = t_start + float(timeout or 3600)
         while True:
             if cancel is not None and cancel.is_set():
                 p.kill()
@@ -154,6 +200,7 @@ def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
                 rc = p.wait(timeout=min(1.0, remain))
                 break
             except subprocess.TimeoutExpired:
+                _emit_estimate()
                 continue
     finally:
         if rc is None:
@@ -175,6 +222,8 @@ def run_deepfilter(wav: str, out_dir: str, df_bin: str, timeout: float = 3600,
         outs = glob.glob(os.path.join(out_dir, "*.wav"))
     if not outs:
         raise AudioError("DF_FAILED", "DeepFilter 未生成输出文件")
+    if audio_sec > 0:
+        _update_df_rtf((time.time() - t_start) / audio_sec)
     _emit(1.0)
     return outs[0]
 
@@ -192,7 +241,8 @@ def process(input_media: str, work_dir: str, df_bin: str = "", ffmpeg_bin: str =
     """输入音频流文件（m4a/webm 等）→ 输出 work_dir/output.mp3。
 
     use_df=True 时必须真正跑过 DeepFilter（DF 不可用/失败抛 AudioError，不上传未降噪音频）。
-    progress(pct) 透传给 run_deepfilter（DF 百分比 0.0~1.0）；cancel 置位时尽快终止 DF。
+    progress(pct) 透传给 run_deepfilter（DF 进度 0.0~1.0，真实百分比或按耗时估算）；
+    cancel 置位时尽快终止 DF。返回里带 DF 实测耗时/RTF（df_seconds/df_audio_seconds/df_rtf）便于观测。
     """
     os.makedirs(work_dir, exist_ok=True)
     out_mp3 = os.path.join(work_dir, "output.mp3")
@@ -205,9 +255,14 @@ def process(input_media: str, work_dir: str, df_bin: str = "", ffmpeg_bin: str =
     wav_in = os.path.join(work_dir, "input.wav")
     df_dir = os.path.join(work_dir, "df_out")
     to_wav(input_media, wav_in, ffmpeg_bin=ffmpeg_bin)
+    t_df = time.time()
     denoised = run_deepfilter(wav_in, df_dir, df_bin, timeout=df_timeout, progress=progress, cancel=cancel)
+    df_sec = time.time() - t_df
+    wav_sec = _wav_seconds(wav_in)
     wav_to_mp3(denoised, out_mp3, ffmpeg_bin=ffmpeg_bin, bitrate=bitrate)
-    return {"path": out_mp3, "df_applied": True, "df_out": denoised}
+    return {"path": out_mp3, "df_applied": True, "df_out": denoised,
+            "df_seconds": round(df_sec, 1), "df_audio_seconds": round(wav_sec, 1),
+            "df_rtf": round(df_sec / wav_sec, 3) if wav_sec > 0 else None}
 
 
 def seg_bounds(total_duration: float, seg_seconds: float) -> list[tuple[float, float]]:

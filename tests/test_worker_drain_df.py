@@ -2,13 +2,14 @@
 
 - d: `_stage` 的 note 只经 progress 写一次日志（不再 progress + log 成对重复）
 - b: 进入 drain（stop 置位）后心跳继续续租，直到槽位收尾（_hb_stop）；中断时取消本地任务并主动释放租约
-- a: DeepFilter 输出流式解析百分比 → progress 回调；支持超时与取消
+- a: DeepFilter 输出流式解析百分比 → progress 回调；真实 CLI 静默时按耗时估算进度；支持超时与取消
 """
 from __future__ import annotations
 
 import os
 import threading
 import time
+import wave
 
 import pytest
 
@@ -139,3 +140,50 @@ def test_run_deepfilter_timeout_and_cancel(tmp_path):
     with pytest.raises(audio.AudioError) as ei2:
         audio.run_deepfilter(str(wav), str(tmp_path / "o2"), fake, timeout=30, cancel=ev)
     assert ei2.value.code == "CANCELLED"
+
+
+def _silent_wav(path, seconds: float = 4.0, sr: int = 16000):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(b"\x00\x00" * int(sr * seconds))
+
+
+_FAKE_SILENT = (
+    "time.sleep(float(os.environ.get('FAKE_DF_SLEEP', '2.2')))\n"
+    "open(os.path.join(out, 'input_DeepFilterNet3.wav'), 'wb').write(b'RIFF' + b'0' * 64)\n"
+)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="伪 df 用 shebang 脚本，仅在 Linux 测试容器可执行")
+def test_run_deepfilter_estimates_progress_by_elapsed_when_cli_silent(tmp_path, monkeypatch):
+    """真实 deep-filter 0.5.6 CLI 默认完全静默（不打印任何进度），此时按 已耗时/(时长×RTF) 估算。"""
+    monkeypatch.setattr(audio, "_DF_RTF_EST", 0.5)
+    monkeypatch.setenv("FAKE_DF_SLEEP", "2.2")
+    fake = _fake_df(tmp_path, _FAKE_SILENT)
+    wav = tmp_path / "input.wav"
+    _silent_wav(wav, 4.0)  # 4s 音频 × est_rtf 0.5 → 预计 2.0s
+    seen: list[float] = []
+    out = audio.run_deepfilter(str(wav), str(tmp_path / "df_out"), fake, timeout=30,
+                               progress=seen.append, est_rtf=0.5)
+    assert os.path.exists(out)
+    mid = [p for p in seen if p < 1.0]
+    assert mid, "静默 df 期间也应有估算进度回调（不再长时间停在 32%）"
+    assert seen == sorted(seen), "进度必须单调不减"
+    assert seen[-1] == 1.0
+    assert all(0.0 < p <= 0.95 for p in mid), mid
+    assert max(mid) >= 0.3, f"耗时已超过预计的一半，估算进度应明显推进: {mid}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="伪 df 用 shebang 脚本，仅在 Linux 测试容器可执行")
+def test_run_deepfilter_updates_rtf_ema_with_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr(audio, "_DF_RTF_EST", 0.5)
+    monkeypatch.setenv("FAKE_DF_SLEEP", "0.4")
+    fake = _fake_df(tmp_path, _FAKE_SILENT)
+    wav = tmp_path / "input.wav"
+    _silent_wav(wav, 4.0)  # 4s 音频跑 0.4s → 实测 RTF≈0.1
+    audio.run_deepfilter(str(wav), str(tmp_path / "df_out"), fake, timeout=30, est_rtf=0.5)
+    est = audio._DF_RTF_EST
+    # EMA: 0.7*0.5 + 0.3*实测(≈0.1) ≈ 0.38
+    assert 0.25 < est < 0.45, est

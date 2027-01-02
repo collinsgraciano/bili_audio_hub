@@ -132,7 +132,7 @@ import os, socket
 
 HUB_URL = __HUB_URL__          # Hub 地址（不要以 / 结尾）
 BOOTSTRAP_KEY = __BOOTSTRAP_KEY__  # Worker 引导密钥（直接内置；环境变量 / Colab Secrets 可覆盖）
-SLOTS = 1                       # 并发槽位数（DF 是 CPU 密集型：免费 Colab 2 vCPU 建议 1，开 2 只会互相拖慢一倍；Pro 可 2）
+SLOTS = 2                       # 并发槽位数：deep-filter 推理是单线程（实测恒占 1 个核），Colab 2 vCPU 开 2 正好各占 1 核；若只分到 1 vCPU 或多开会话则改回 1
 MAX_JOBS = 0                    # 完成 N 个任务后自动退出（0=常驻；调试可设 1）
 IDLE_EXIT = 0                   # 连续 N 次无任务后退出（0=常驻；调试可设 2~3）
 DISPLAY_NAME = ""               # 留空自动生成 colab-<主机名后 6 位>
