@@ -8,7 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import __version__, db, settings
@@ -27,6 +27,7 @@ log = logging.getLogger("hub")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 _watchdog_state = {"last_run_at": None, "last_result": None, "runs": 0, "errors": 0}
+_probe_state = {"last_run_at": None, "last_result": None, "runs": 0, "errors": 0}
 _watchdog_stop = threading.Event()
 
 
@@ -36,11 +37,32 @@ def _watchdog_loop():
         try:
             res = jobs_svc.watchdog()
             _watchdog_state.update(last_run_at=time.time(), last_result=res, runs=_watchdog_state["runs"] + 1)
-            if res.get("expired_jobs") or res.get("offline_workers"):
+            if res.get("expired_jobs") or res.get("offline_workers") or res.get("reset_probing"):
                 log.info("watchdog: %s", {k: (len(v) if isinstance(v, list) else v) for k, v in res.items()})
         except Exception as e:  # noqa: BLE001
             _watchdog_state["errors"] += 1
             log.warning("watchdog error: %s", e)
+
+
+def _probe_summary(res: dict) -> dict:
+    return {k: v for k, v in res.items() if k != "items"}
+
+
+def _probe_loop():
+    """自动探测入队：每 PROBE_INTERVAL_SECONDS 认领一批 discovered 视频 → 建章 + 建任务。"""
+    while not _watchdog_stop.wait(settings.PROBE_INTERVAL_SECONDS):
+        if not settings.PROBE_ENABLED:
+            continue
+        try:
+            res = probe_svc.probe_batch(actor="scheduler")
+            _probe_state.update(last_run_at=time.time(), last_result=_probe_summary(res),
+                                runs=_probe_state["runs"] + 1)
+            if res.get("claimed"):
+                log.info("probe: claimed=%s probed=%s jobs_created=%s failed=%s",
+                         res["claimed"], res["probed"], res["jobs_created"], len(res["failed"]))
+        except Exception as e:  # noqa: BLE001
+            _probe_state["errors"] += 1
+            log.warning("probe error: %s", e)
 
 
 @asynccontextmanager
@@ -50,6 +72,9 @@ async def lifespan(app: FastAPI):
     _watchdog_stop.clear()
     t = threading.Thread(target=_watchdog_loop, name="hub-watchdog", daemon=True)
     t.start()
+    if settings.PROBE_ENABLED:
+        tp = threading.Thread(target=_probe_loop, name="hub-probe", daemon=True)
+        tp.start()
     try:
         yield
     finally:
@@ -82,6 +107,7 @@ def health():
     ok = db.ping()
     return JSONResponse(status_code=200 if ok else 503, content={"ok": ok, "db": ok, "version": __version__,
                                                                   "watchdog": _watchdog_state,
+                                                                  "probe": _probe_state,
                                                                   "ts": time.time()})
 
 
@@ -132,7 +158,9 @@ def w_claim(body: dict = Body(...), x_worker_key: str = Header(default="")):
     workers_svc.auth_worker(worker_id, x_worker_key)
     jobs = jobs_svc.claim(worker_id, int(body.get("limit") or 1))
     if not jobs:
-        return JSONResponse(status_code=204, content=None)
+        # 204 不允许带 body：不能用 JSONResponse(content=None)（会渲染成 b"null" 触发 h11
+        # LocalProtocolError: Too much data for declared Content-Length）
+        return Response(status_code=204)
     return {"jobs": jobs}
 
 
@@ -278,6 +306,15 @@ def a_job_cancel(job_id: int):
 def a_watchdog_run():
     res = jobs_svc.watchdog()
     _watchdog_state.update(last_run_at=time.time(), last_result=res, runs=_watchdog_state["runs"] + 1)
+    return db.jsonable(res)
+
+
+@admin.post("/probe/run")
+def a_probe_run(body: dict = Body(default={})):
+    """手动触发一批探测入队（discovered → 建章 + 建任务），默认取 PROBE_BATCH_SIZE 条。"""
+    limit = (body or {}).get("limit")
+    res = probe_svc.probe_batch(limit=int(limit) if limit else None, actor="admin")
+    _probe_state.update(last_run_at=time.time(), last_result=_probe_summary(res), runs=_probe_state["runs"] + 1)
     return db.jsonable(res)
 
 

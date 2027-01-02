@@ -108,6 +108,13 @@ HF_AUDIO_REPO = env("HF_AUDIO_REPO", "PeterllTaylor/tg-aduio")
 HF_AUDIO_TOKEN = env("HF_AUDIO_TOKEN", "")
 HF_REVISION = env("HF_REVISION", "main")
 
+# ── 自动探测入队（discovered → 探测 view → 建章 + 建 ingest_chapter 任务）──
+PROBE_ENABLED = env_bool("PROBE_ENABLED", True)
+PROBE_INTERVAL_SECONDS = env_int("PROBE_INTERVAL_SECONDS", 30)
+PROBE_BATCH_SIZE = env_int("PROBE_BATCH_SIZE", 3)
+PROBE_RETRY_BACKOFF_SECONDS = env_int("PROBE_RETRY_BACKOFF_SECONDS", 600)
+PROBE_STALE_SECONDS = env_int("PROBE_STALE_SECONDS", 300)
+
 # ── 阶段三同步（阶段一不启用）──
 SYNC_ENABLED = env_bool("SYNC_ENABLED", False)
 CURRENT_APP_DSN = env("CURRENT_APP_DSN", "")

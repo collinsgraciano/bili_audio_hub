@@ -49,6 +49,11 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 - **配置中心**：8 组配置可视化编辑（命名与分类、租约与重试、扫描与 B 站访问、音频与切片、TG、HF、Worker 启动参数、引导密钥）。敏感项（Bot Token / HF Token / Cookie / 引导密钥）只显示「已设置/未设置」，留空=不修改，填 `-`=清空；保存写回 `.env.local`（保留注释、原子替换、0600）并热更新运行时。标「立即生效」的改完即生效；标「Worker」的写入配置后需重启 Worker（或重新拉取 `/config`）生效。`HUB_DSN` / `HUB_ADMIN_KEY` 等只读项不可在页面改。
 - **审计日志**：最近 200 条操作，点开看 detail JSON（配置修改只记键名不记值）。
 
+## 调度（Hub 内置后台线程）
+
+- **看门狗**（`WATCHDOG_INTERVAL_SECONDS`，默认 15s）：回收过期租约、把超时无心跳的 Worker 标 `offline`、复位卡死的 `probing` 视频。
+- **自动探测入队**（`PROBE_ENABLED`，周期 `PROBE_INTERVAL_SECONDS` 默认 30s，每批 `PROBE_BATCH_SIZE` 默认 3 条）：把频道扫描出的 `discovered` 视频探测 `view` → 建 `books`/`audiobook_chapters`/`hub_jobs(ingest_chapter)`。只处理所属频道 `auto_enqueue=true` 且 `enabled` 的视频；探测失败退回 `discovered` 并写 `error_code`，在 `PROBE_RETRY_BACKOFF_SECONDS`（默认 600s）内不重试；`VIDEO_NOT_FOUND` 直接标 `skipped`。手动触发一批：`POST /api/hub/probe/run {"limit": N}`。以上 4 项均在管理台「配置中心 → 调度、租约与重试」可改，立即生效。
+
 ## Colab Worker（阶段二）
 
 笔记本：`colab/hub_worker_colab.ipynb`（由 `scripts/gen_colab.py` 生成，改单元格内容请改生成器后重跑）。
@@ -76,3 +81,4 @@ Hub 启动后浏览器打开 **`http://127.0.0.1:8000/admin`**（或 `/`），�
 ## 状态
 
 - 2027-01-01：方案已输出（`PLAN.md`）；阶段一实现完成，本地验收 F1~F5/F8 通过（报告见 `var/accept_phase1_report.json`），pytest 全绿（56 + 管理台 8 + B 站 412 重试 2 + App 回退 4 + Colab 生成器 6 = 76）；管理台网页（查看 + 配置修改）已上线；已部署到 VPS `117.55.234.219:8000`（频道扫描已切 App 接口回退，线上扫通 50 条）；阶段二开始：Colab 笔记本 `colab/hub_worker_colab.ipynb`（每次运行拉 GitHub 最新代码）与 `docs/COLAB_GUIDE.md` 已交付，待真实 Colab 会话验证 F6/N4~N6。2027-01-02：生产库保持独立部署（VPS 本机独立容器 `bili_hub_pg`，与 yt 项目实例无关）；原放在 `202.93.4.34` 实例的本地/测试库 `bili_hub`、`bili_hub_test` 与 `hub_app` 角色已删除，本地测试停用，以后统一在线上实例测试。
+- 2027-01-02（补充）：修复 `POST /api/worker/claim` 空队列 204 带 body（`b"null"`）导致 h11 `LocalProtocolError` 的 bug（改 `Response(status_code=204)`）；新增**自动探测入队调度**（`probe.probe_batch` + Hub 后台 `hub-probe` 线程 + `POST /api/hub/probe/run`），补上「扫描 → discovered → 探测 → 建章建任务」缺失的一环；pytest 新增 `tests/test_probe_scheduler.py` 6 例（本地经 SSH 隧道连线上 PG 的 `bili_hub_test` 跑，`scripts/run_tests_tunnel.py`）。

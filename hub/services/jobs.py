@@ -545,7 +545,14 @@ def watchdog() -> dict:
             WHERE status = 'online' AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => %s))
         """, (settings.WORKER_OFFLINE_SECONDS,))
         offline = cur.rowcount
-    return {"expired_jobs": expired, "offline_workers": int(offline), "reset_chapters": int(reset_chapters)}
+        # 探测认领后卡在 probing 的视频（Hub 崩溃/重启）退回 discovered，交给探测调度重新认领
+        cur.execute("""
+            UPDATE public.hub_videos SET status = 'discovered', updated_at = now()
+            WHERE status = 'probing' AND updated_at < now() - make_interval(secs => %s)
+        """, (settings.PROBE_STALE_SECONDS,))
+        reset_probing = cur.rowcount
+    return {"expired_jobs": expired, "offline_workers": int(offline), "reset_chapters": int(reset_chapters),
+            "reset_probing": int(reset_probing)}
 
 
 # ────────────────────────────── 管理动作 ──────────────────────────────

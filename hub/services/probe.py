@@ -330,3 +330,83 @@ def _reuse_existing_in_tx(cur, video: dict, force: bool, idempotency_key: str | 
               detail={"idempotency_key": idempotency_key, "force": bool(force), "reused": True,
                       "jobs_created": len(created), "response": resp}, ip=ip)
     return resp
+
+
+# ────────────────────────────── 自动探测入队（调度）──────────────────────────────
+
+def _revert_probing(bvid: str, code: str, message: str) -> None:
+    """探测失败：把已认领的 probing 行退回 discovered 并记录错误（VIDEO_NOT_FOUND 已由
+    import_video 置为 skipped，不会命中这里的 WHERE status='probing'）。"""
+    with db.tx() as conn, db.cursor(conn) as cur:
+        cur.execute("""
+            UPDATE public.hub_videos
+            SET status = 'discovered', error_code = %s, error_message = %s, updated_at = now()
+            WHERE bvid = %s AND status = 'probing'
+        """, (str(code)[:32], str(message)[:400], bvid))
+
+
+def probe_batch(limit: int | None = None, actor: str = "scheduler", client=None) -> dict:
+    """认领一批 discovered 视频 → import_video（view 探测 → books/chapters/hub_jobs）。
+
+    并发安全：先 `UPDATE ... SET status='probing'` 认领（FOR UPDATE SKIP LOCKED），再逐个探测；
+    失败退回 discovered 并写 error_code，调度侧按 PROBE_RETRY_BACKOFF_SECONDS 退避（updated_at）。
+    只处理所属频道 auto_enqueue=true 且 enabled 的视频；未探测过（probed_at IS NULL）。
+    """
+    n = max(1, min(int(limit or settings.PROBE_BATCH_SIZE), 50))
+    with db.tx() as conn, db.cursor(conn) as cur:
+        cur.execute("""
+            WITH cand AS (
+                SELECT v.id
+                FROM public.hub_videos v
+                LEFT JOIN public.hub_channels ch ON ch.id = v.channel_id
+                WHERE v.status = 'discovered'
+                  AND v.probed_at IS NULL
+                  AND COALESCE(ch.auto_enqueue, true)
+                  AND COALESCE(ch.enabled, true)
+                  AND (v.error_code IS NULL
+                       OR v.updated_at < now() - make_interval(secs => %s))
+                ORDER BY v.id ASC
+                LIMIT %s
+                FOR UPDATE OF v SKIP LOCKED
+            )
+            UPDATE public.hub_videos v
+            SET status = 'probing', error_code = NULL, error_message = NULL, updated_at = now()
+            FROM cand WHERE v.id = cand.id
+            RETURNING v.bvid
+        """, (int(settings.PROBE_RETRY_BACKOFF_SECONDS), n))
+        bvids = [r["bvid"] for r in cur.fetchall()]
+    if not bvids:
+        return {"claimed": 0, "probed": 0, "jobs_created": 0, "items": [], "failed": []}
+
+    c = client or _bili_client()
+    items: list[dict] = []
+    failed: list[dict] = []
+    jobs_created = 0
+    for bvid in bvids:
+        try:
+            resp = import_video(bvid, actor=actor, client=c)
+        except ApiError as e:
+            failed.append({"bvid": bvid, "code": e.code, "message": str(e.message)[:200]})
+            _revert_probing(bvid, e.code, e.message)
+            continue
+        except Exception as e:  # noqa: BLE001
+            msg = f"{type(e).__name__}: {str(e)[:200]}"
+            failed.append({"bvid": bvid, "code": "PROBE_ERROR", "message": msg})
+            _revert_probing(bvid, "PROBE_ERROR", msg)
+            continue
+        jobs_created += int(resp.get("jobs_created") or 0)
+        items.append({"bvid": bvid, "book_id": resp.get("book_id"), "status": resp.get("status"),
+                      "page_count": resp.get("page_count"), "jobs_created": int(resp.get("jobs_created") or 0)})
+    return {"claimed": len(bvids), "probed": len(items), "jobs_created": jobs_created,
+            "items": items, "failed": failed}
+
+
+def reset_stale_probing() -> int:
+    """Hub 崩溃/重启导致长时间卡在 probing 的视频退回 discovered（由看门狗周期调用）。"""
+    with db.tx() as conn, db.cursor(conn) as cur:
+        cur.execute("""
+            UPDATE public.hub_videos
+            SET status = 'discovered', updated_at = now()
+            WHERE status = 'probing' AND updated_at < now() - make_interval(secs => %s)
+        """, (int(settings.PROBE_STALE_SECONDS),))
+        return int(cur.rowcount)

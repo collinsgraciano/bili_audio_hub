@@ -55,6 +55,8 @@ os.environ["NO_PROXY"] = "127.0.0.1,localhost,::1"
 # 测试里由用例直接调用 jobs.watchdog() 验证回收逻辑；禁用 TestClient lifespan 起的后台看门狗线程
 # （默认 15s 周期），避免它与每个用例前的 TRUNCATE 争锁产生偶发 DeadlockDetected。
 os.environ["WATCHDOG_INTERVAL_SECONDS"] = "86400"
+# 同理禁用 TestClient lifespan 起的自动探测调度线程（默认 30s 周期）；探测逻辑由用例直接调用 probe_batch()
+os.environ["PROBE_INTERVAL_SECONDS"] = "86400"
 
 
 def _ensure_database() -> None:
