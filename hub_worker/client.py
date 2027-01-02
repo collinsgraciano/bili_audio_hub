@@ -20,23 +20,39 @@ class HubClient:
         self.token = token or ""
         self.worker_id = worker_id or ""
         self.timeout = timeout
-        self.s = requests.Session()
-        self.s.trust_env = False  # 直连 Hub（本地/内网），不继承 HF 代理环境变量
-        self.s.headers.update({"User-Agent": "bili-audio-hub-worker/0.1"})
+        self.headers = {
+            "User-Agent": "bili-audio-hub-worker/0.1",
+            # 短连接：请求结束即让服务端关闭连接，不在两端留下空闲 keep-alive 连接
+            "Connection": "close",
+        }
 
     # ---------- 基础 ----------
     def _headers(self) -> dict:
-        h = {}
+        h = dict(self.headers)
         if self.token:
             h["X-Worker-Key"] = self.token
         return h
+
+    def _request(self, method: str, url: str, json_body: dict | None = None, params: dict | None = None,
+                 timeout: float | None = None) -> requests.Response:
+        """每条请求使用独立连接（不复用连接池）。
+
+        Hub 侧 uvicorn 的 keep-alive 超时（默认 5s，现已在 hub/__main__.py 调大到 75s）远小于
+        Worker 的请求间隔：心跳 30s、DF 估算进度约 16s/次。若复用连接池里的空闲连接，下一次请求
+        会撞上已被服务端关闭的旧连接，偶发 `HUB_NET: ConnectionError: RemoteDisconnected(...)`。
+        这里用 `with requests.Session()` 保证请求结束即关闭 socket 与连接池，彻底不复用过期连接；
+        Hub 是纯 HTTP 且请求频率很低，一次 TCP 握手的开销可以忽略。
+        """
+        with requests.Session() as s:
+            s.trust_env = False  # 直连 Hub（本地/内网），不继承 HF 代理环境变量
+            return s.request(method, url, json=json_body, params=params, headers=self._headers(),
+                             timeout=timeout or self.timeout)
 
     def _call(self, method: str, path: str, json_body: dict | None = None, params: dict | None = None,
               timeout: float | None = None, ok_204: bool = False):
         url = self.base + path
         try:
-            r = self.s.request(method, url, json=json_body, params=params, headers=self._headers(),
-                               timeout=timeout or self.timeout)
+            r = self._request(method, url, json_body=json_body, params=params, timeout=timeout)
         except requests.RequestException as e:
             raise HubError(0, "HUB_NET", f"{type(e).__name__}: {str(e)[:160]}") from e
         if r.status_code == 204:

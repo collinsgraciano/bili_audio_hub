@@ -65,6 +65,9 @@ ADMIN_KEY = env("HUB_ADMIN_KEY", "local-admin-key-2027")
 BOOTSTRAP_KEY = env("HUB_WORKER_BOOTSTRAP_KEY", "")
 HOST = env("HUB_HOST", "127.0.0.1")
 PORT = env_int("HUB_PORT", 8000)
+# uvicorn keep-alive 超时（秒）：默认仅 5s，比 Worker 心跳(30s)/DF 估算进度(约16s)间隔还短，
+# 会关掉空闲连接导致 Worker 复用旧连接时报 RemoteDisconnected；调大到 75s（仍兼容短连接客户端）。
+KEEPALIVE_SECONDS = env_int("HUB_KEEPALIVE_SECONDS", 75)
 
 # ── 调度与租约 ──
 LEASE_SECONDS = env_int("LEASE_SECONDS", 180)
